@@ -1,0 +1,42 @@
+{
+  "expo": {
+    "name": "NutriGoa",
+    "slug": "nutrigoa",
+    "scheme": "nutrigoa",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "backgroundColor": "#FAF7F0",
+    "splash": {
+      "resizeMode": "contain",
+      "backgroundColor": "#FAF7F0"
+    },
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.nutrigoa.app",
+      "infoPlist": {
+        "NSCameraUsageDescription": "NutriGoa uses your camera to take a photo of your dish for nutrition lookup.",
+        "NSPhotoLibraryUsageDescription": "NutriGoa accesses your photo library so you can select a dish photo for nutrition lookup."
+      }
+    },
+    "android": {
+      "package": "com.nutrigoa.app",
+      "adaptiveIcon": {
+        "backgroundColor": "#245C45"
+      },
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.READ_MEDIA_IMAGES"
+      ]
+    },
+    "plugins": [
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "NutriGoa accesses your photos so you can choose a food image to analyze.",
+          "cameraPermission": "NutriGoa uses your camera so you can photograph a dish to analyze."
+        }
+      ]
+    ]
+  }
+}
