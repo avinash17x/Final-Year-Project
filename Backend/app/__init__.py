@@ -1,0 +1,1 @@
+"""NutriGoa FastAPI backend package."""
