@@ -12,7 +12,7 @@ This file is the working source of truth for product intent, technical architect
 
 The planned end-to-end flow is: open the app → capture or choose a food image → preview and submit → backend invokes image recognition → model returns canonical food label and confidence → backend fetches the matching food and nutrition records from PostgreSQL → app displays the dish, confidence, and per-100g nutrition.
 
-Out of scope for the first version: user accounts, scan history, permanent image storage, portion-size estimation, dietary diagnosis or advice, and unrelated social features.
+Out of scope for the first version: scan history, permanent image storage, portion-size estimation, dietary diagnosis or advice, and unrelated social features. (User sign-up / sign-in authentication was added by explicit product decision while keeping guest browsing and scanning optional.)
 
 ## 2. Product requirements
 
@@ -31,17 +31,38 @@ The app is not a medical or dietary recommendation tool. Do not imply certainty 
 
 ## 3. Repository and current implementation status
 
-The repository root has these folders: Backend, Database, Frontend and ImageProcessing. The Backend, Database and ImageProcessing folders were empty at the time the frontend was first created. The root did not appear to be a Git repository then. Inspect current files and git status before assuming the repository has not changed.
+The repository is a Git repository (`dev`, `main`, and `feature/*` branches) with four component folders: `Backend`, `Database`, `Frontend`, and `ImageProcessing` (`ImageProcessing` currently contains only `.gitkeep`).
+
+Current Database files:
+
+- `Database/schema.sql`: PostgreSQL schema for `public.foods`, `public.nutrition`, and `public.users` (`clerk_user_id`, `auth_provider`, `oauth_provider`, `username`, nullable `password_hash`, `avatar_url`, `last_login_at`, plus idempotent `ALTER TABLE` statements) with primary/foreign keys, `UNIQUE (food_id)` on `nutrition`, `UNIQUE (email)` on `users`, non-negative `CHECK` constraints, and Supabase Row Level Security (`ENABLE ROW LEVEL SECURITY`) enabled on all three public tables.
+- `Database/seed.sql`: inserts the proposed 8 `foods` entries (`FOOD001`–`FOOD008`) with `ON CONFLICT DO NOTHING` and includes a documented template for verified `nutrition` inserts (illustrative numbers are not seeded as verified data).
+
+Current Backend files:
+
+- `Backend/app/main.py`, `Backend/app/config.py`, `Backend/app/database.py`: FastAPI entrypoint, CORS middleware, SQLAlchemy engine/session setup (with Supabase PostgreSQL URL normalization to `postgresql+psycopg://`, automatic `sslmode=require`, and `prepare_threshold=None` for Supavisor poolers), and `SQLAlchemyError` -> `503` error handler.
+- `Backend/app/models/` (`food.py`, `user.py`) & `Backend/app/schemas/` (`food.py`, `auth.py`): SQLAlchemy models and Pydantic schemas matching `Database/schema.sql` and the API contract.
+- `Backend/app/routes/`: `health.py` (`GET /`, `GET /api/health/db`), `auth.py` (`POST /api/auth/signup`, `POST /api/auth/signin`, `POST /api/auth/clerk/sync`, `GET /api/auth/me`), `foods.py` (`GET /api/foods`, `GET /api/foods/{food_id}`, `GET /api/foods/{food_id}/nutrition`), and `recognize.py` (`POST /api/food/recognize`).
+- `Backend/app/services/`: `image_validator.py` (in-memory MIME, size, and JPEG/PNG/WebP magic-byte validation without storing photos), `auth_service.py` (PBKDF2-HMAC-SHA256 password hashing + HS256 JWT bearer tokens + RS256 Clerk delegation), `clerk_service.py` (Clerk JWKS RS256 verification and `public.users` upsert/sync), `food_service.py`, and `predictor.py` (pluggable ML boundary supporting `unavailable` default, `module` for `ImageProcessing.prediction`, `http`, and explicit `dev_stub`).
+- `Backend/scripts/init_supabase.py`: helper script to apply `Database/schema.sql` and `Database/seed.sql` to the configured Supabase PostgreSQL `DATABASE_URL`.
+- `Backend/tests/`: `pytest` suite (`20` tests in `test_api.py`, `test_auth.py`, `test_clerk_auth.py`, and `test_supabase_config.py` using SQLite in-memory DB and mocked predictors/JWKS) covering health, Supabase URL/pooler config, DB health check, local auth + Clerk RS256 sync/me, active foods filtering, nutrition lookup, recognition, low-confidence nutrition hiding, unknown/unmapped labels, unavailable/failed ML predictor, image validation, and DB error handling.
+- `Backend/requirements.txt`, `Backend/.env.example`, `Backend/README.md`.
 
 Current Frontend files:
 
-- Frontend/App.js: a single-file React Native preview containing Home, Scan, Foods, Result and Profile views.
-- Frontend/app.json: Expo app configuration and camera/photo permission strings.
-- Frontend/package.json: Expo, React Native, React and Expo Image Picker dependencies and start scripts.
+- `Frontend/App.js`: root Expo shell managing bottom tabs (`Home`, `Scan`, `Foods`, `Profile`), Demo vs Live API state, and the nutrition `ResultModal`.
+- `Frontend/app.json` and `Frontend/babel.config.js`: Expo SDK 54 configuration (`scheme: "nutrigoa"` for OAuth redirects, `userInterfaceStyle: "automatic"` for light/dark themes, camera/photo permission strings) and Babel config.
+- `Frontend/package.json`: Expo SDK 54, React 19.1, React Native 0.81.4, `@clerk/expo`, `expo-secure-store`, `expo-auth-session`, `expo-crypto`, `expo-web-browser`, `expo-image-picker`, `react-native-safe-area-context`, `react-native-svg`, `lucide-react-native`, and `@react-native-async-storage/async-storage`.
+- `Frontend/src/theme/`: `colors.js`, `typography.js`, `ThemeContext.js` implementing Light and Dark themes with the core palette (`#245C45` deep leafy green, `#DDE9DF` soft sage, `#FAF7F0` warm cream, `#D98268` muted coral, `#27312C` charcoal) and minimal-animation / reduced-motion support.
+- `Frontend/src/components/`: `AccountAvatar.js` (header/profile user avatar displaying profile image `avatar_url` with initial fallback), `BrandMark.js`, `BotanicalLoader.js` (rotating dual-arc botanical ring with breathing leaf core), `ClerkAuthContext.js` (conditional ClerkProvider + `useSSO` Google/GitHub OAuth + email/code bridge + automatic backend DB user sync), `FoodIllustration.js` (custom vector SVG dish art replacing emoji placeholders), `NutritionCard.js`, `BottomTabBar.js`, and `Motion.js`.
+- `Frontend/src/screens/`: `HomeScreen.js`, `ScanScreen.js`, `FoodsScreen.js`, `ResultModal.js`, `ProfileScreen.js`, and `AuthModal.js` (Google, GitHub, and Email Sign In / Sign Up with email verification step).
+- `Frontend/src/data/foods.js`, `Frontend/src/services/api.js`, & `Frontend/src/services/auth.js`: 8-dish illustrative catalogue (`FOOD001`–`FOOD008`), FastAPI client integration (`/`, `/api/foods`, `/api/foods/{food_id}/nutrition`, `/api/food/recognize`), and Clerk + local/Demo auth client.
+- `Frontend/.env.example`: template for `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY`.
+- `Frontend/nutrigoa-mobile-mockup.svg` & `Frontend/nutrigoa-dashboard-mockup.svg`: visual design mockups.
 
-The UI preview has bottom tabs, local cards for eight foods, category filters, camera/gallery selection, a simulated processing state, a result view and illustrative nutrient values. On Analyze, it always selects the Poha fixture after a short delay. This is intentionally a mock; it does not upload an image, invoke ML, return real confidence or call the API. Local nutrition figures are illustrative placeholders. The UI identifies the mock/demo data.
+In Demo Mode (default while Backend/Database/ImageProcessing are empty), the UI displays visible `DEMO MODE · ILLUSTRATIVE DATA` badges, marks confidence as unavailable (`Unavailable (Demo Mode)`), and lets testers preview matched, low-confidence, or unsupported outcomes using local placeholder figures. Switching to Live API Mode in the Profile screen connects to the FastAPI backend URL once implemented.
 
-At the initial implementation, Node existed but npm was unavailable on the Windows machine. Dependencies were not installed and the Expo app was not launched or visually verified. Check the current FNM, Node and npm setup before proceeding. Do not claim the app runs until it has actually been started on a device/emulator.
+Node `v26.15.0` and npm `11.21.3` are installed via `fnm`, Frontend dependencies are installed (`Frontend/package.json`), and an offline Metro web export (`npx expo export --platform web`) bundled cleanly (2,839 modules). Do not claim physical device/emulator Expo Go runtime verification or live Clerk Google/GitHub OAuth verification until keys are configured and tested on a device/emulator.
 
 ## 4. Confirmed decisions and provisional assumptions
 
@@ -54,7 +75,7 @@ Confirmed in the project brief:
 - Nutrition values stored and displayed per 100 g.
 - One defined preparation variant per food in the initial database.
 - Frontend may use mock data during development, clearly marked.
-- No accounts, history, image storage management or portion estimation in the initial scope.
+- Optional Sign In / Sign Up authentication via Clerk (Google, GitHub, and email/password) or local email/password (`POST /api/auth/signup`, `POST /api/auth/signin`, `POST /api/auth/clerk/sync`, `GET /api/auth/me`); no scan history, image storage management or portion estimation in the initial scope.
 
 Provisional or still to be agreed:
 
@@ -113,7 +134,7 @@ Planned stack:
 
 - Mobile: React Native, Expo, JavaScript, Expo Image Picker and/or Expo Camera. React Navigation or Expo Router may be introduced as the screen flow grows. Lucide React Native is an optional icon set.
 - Backend: Python, FastAPI, Uvicorn, SQLAlchemy, Psycopg.
-- Database: PostgreSQL, proposed database name nutrigoa_db, public schema.
+- Database: PostgreSQL on Supabase (`public` schema; `foods`, `nutrition`, and `users` tables).
 - ML: Python, OpenCV for preprocessing as needed, TensorFlow or PyTorch pending team decision.
 - Tools: VS Code, Git/GitHub, Postman, Android phone with Expo Go; Android Studio and Docker are optional.
 - Windows Node is intended to be managed with FNM.
@@ -167,6 +188,10 @@ Constraints and quality:
 The backend brief proposes:
 
 - GET / — backend health/root check.
+- POST /api/auth/signup — create account and return JWT bearer token + user profile.
+- POST /api/auth/signin — verify credentials and return JWT bearer token + user profile.
+- POST /api/auth/clerk/sync — verify Clerk RS256 bearer token and sync user into PostgreSQL `public.users`.
+- GET /api/auth/me — return currently authenticated user profile (`Authorization: Bearer <token>`, supporting both Clerk RS256 and local HS256 tokens).
 - POST /api/food/recognize — accepts an image upload, runs prediction, then looks up food and nutrition.
 - GET /api/foods — list supported foods.
 - GET /api/foods/{food_id} — food detail.
@@ -237,7 +262,7 @@ Intended screens/states: splash/launch, Home, Camera, Image Preview, Analysis, R
 
 ## 10. Visual direction and accessibility
 
-Use a clean, modern food-tech look: cream/off-white surfaces, forest-green primary color, soft-green accents, rounded white cards, simple navigation and clear nutrition hierarchy. The current preview uses emoji illustrations, rounded cards and cream/green colors. It is a first pass, not a locked design system. Replace emoji with consistent artwork if needed.
+Use a clean, modern food-tech look in both **Light and Dark themes** built around the core palette: Deep leafy green (`#245C45`) for buttons and headings, Soft sage (`#DDE9DF`) for secondary surfaces, Warm cream (`#FAF7F0`) for light page backgrounds, Muted coral (`#D98268`) for small accents, and Charcoal (`#27312C`) for light-mode text (with a coordinated deep botanical charcoal palette for dark mode). The UI uses custom vector SVG dish illustrations instead of emojis, rounded cards, bottom-tab navigation, and minimal animations (160ms opacity fades and subtle 90ms press scale) that respect system and in-app reduced-motion preferences.
 
 Maintain readable type, sufficient contrast, accessible tap targets, safe-area handling and layouts that work on narrow phones. Do not communicate status by color alone. Check both the camera flow and longer catalogue/results on device.
 
