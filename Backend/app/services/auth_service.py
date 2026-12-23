@@ -21,6 +21,18 @@ from app.services.clerk_service import (
     sync_clerk_user,
     verify_clerk_token,
 )
+from app.services.supabase_service import get_supabase_user
+
+from app.services.supabase_user_service import (
+    get_user_by_supabase_id,
+)
+from app.services.supabase_token_service import (
+    verify_supabase_access_token,
+)
+
+from app.services.authorized_session_service import (
+    get_authorized_session,
+)
 
 PBKDF2_ITERATIONS = 310_000
 bearer_scheme = HTTPBearer(auto_error=False)
@@ -83,8 +95,12 @@ def create_access_token(user: User, settings: Settings) -> str:
         "iat": now,
         "exp": exp,
     }
-    header_b64 = _b64url_encode(json.dumps(header, separators=(",", ":")).encode("utf-8"))
-    payload_b64 = _b64url_encode(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
+    header_b64 = _b64url_encode(
+        json.dumps(header, separators=(",", ":")).encode("utf-8")
+    )
+    payload_b64 = _b64url_encode(
+        json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    )
     signing_input = f"{header_b64}.{payload_b64}".encode("ascii")
     signature = hmac.new(
         settings.jwt_secret_key.encode("utf-8"),
@@ -159,58 +175,63 @@ def authenticate_user(db: Session, email: str, password: str) -> Optional[User]:
 
 
 def get_current_user(
-    credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
+    credentials: HTTPAuthorizationCredentials | None = Depends(
+        HTTPBearer(auto_error=False)
+    ),
     db: Session = Depends(get_db),
-    settings: Settings = Depends(get_settings),
 ) -> User:
-    if credentials is None or credentials.scheme.lower() != "bearer":
+
+    # Require an access token
+    if credentials is None:
         raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
+            status_code=401,
             detail="Authentication required.",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    token = credentials.credentials
-    try:
-        header = jwt.get_unverified_header(token)
-    except jwt.PyJWTError:
-        header = {}
+    access_token = credentials.credentials
 
-    if header.get("alg") == "RS256":
-        try:
-            claims = verify_clerk_token(token, settings)
-        except ClerkConfigurationError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail=str(exc),
-            ) from exc
-        except ClerkVerificationError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail=str(exc),
-                headers={"WWW-Authenticate": "Bearer"},
-            ) from exc
-        user = sync_clerk_user(db, claims, settings)
-        if not user.is_active:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="User account is inactive.",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-        return user
+    # Validate Supabase token and extract session identity
+    verified = verify_supabase_access_token(access_token)
 
-    claims = decode_access_token(token, settings)
-    if claims is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired access token.",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    user = get_user_by_id(db, str(claims["sub"]))
+    # Retrieve the local user profile
+    user = get_user_by_supabase_id(
+        db,
+        str(verified.supabase_user_id),
+    )
+
     if user is None:
         raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="User account not found or inactive.",
-            headers={"WWW-Authenticate": "Bearer"},
+            status_code=401,
+            detail="User profile not found.",
         )
+
+    # Reject inactive accounts
+    if not user.is_active:
+        raise HTTPException(
+            status_code=403,
+            detail="User account is inactive.",
+        )
+
+    # Require verified email
+    if not user.email_verified:
+        raise HTTPException(
+            status_code=403,
+            detail="Email verification required.",
+        )
+
+    # Ensure the profile matches the authenticated email
+    if user.email.strip().lower() != verified.email:
+        raise HTTPException(
+            status_code=403,
+            detail="Account email mismatch.",
+        )
+
+    # Require an authorized NutriGoa session
+    get_authorized_session(
+        db=db,
+        session_id=verified.session_id,
+        user_id=user.user_id,
+    )
+
     return user

@@ -150,10 +150,10 @@ export function ProfileScreen({
                     ]}
                   >
                     {isDemoSession
-                      ? 'Local Demo Account'
+                      ? `Local Demo Account${currentUser.email_verified ? ' · Email Verified' : ''}`
                       : currentUser.auth_provider === 'clerk'
-                        ? `Clerk (${currentUser.oauth_provider || 'email'})${syncedToDb ? ' · Saved in DB' : ''}`
-                        : 'Verified Backend Session'}
+                        ? `Clerk (${currentUser.oauth_provider || 'email'})${currentUser.email_verified ? ' · Email Verified' : ''}${syncedToDb ? ' · Saved in DB' : ''}`
+                        : `Verified Backend Session${currentUser.email_verified ? ' · Email Verified' : ''}`}
                   </Text>
                 </View>
               </View>

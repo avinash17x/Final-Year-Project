@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Modal,
@@ -11,11 +11,13 @@ import {
 } from 'react-native';
 import {
   AlertCircle,
+  CheckCircle2,
   Eye,
   EyeOff,
   KeyRound,
   Lock,
   Mail,
+  RefreshCw,
   User,
   X,
 } from 'lucide-react-native';
@@ -23,13 +25,14 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { BotanicalLoader } from '../components/BotanicalLoader';
 import { BrandMark, ModeBadge } from '../components/BrandMark';
-import { useClerkAuthBridge } from '../components/ClerkAuthContext';
 import { FadeView, MinimalPressable } from '../components/Motion';
 import {
+  resendLoginOtp,
   signInUser,
-  signInWithDemoOAuth,
+  signInWithGoogle,
   signUpUser,
   validateEmail,
+  verifyLoginOtp,
 } from '../services/auth';
 import { useTheme } from '../theme/ThemeContext';
 import { FONT_SANS, FONT_SERIF, RADII } from '../theme/typography';
@@ -57,550 +60,247 @@ function GoogleLogo({ size = 18 }) {
   );
 }
 
-function GitHubLogo({ size = 18, color }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24">
-      <Path
-        fill={color}
-        d="M12 2C6.48 2 2 6.59 2 12.25c0 4.53 2.87 8.37 6.84 9.73.5.1.68-.22.68-.49 0-.24-.01-.88-.01-1.73-2.78.62-3.37-1.38-3.37-1.38-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.89 1.57 2.34 1.12 2.91.86.09-.66.35-1.12.63-1.38-2.22-.26-4.56-1.14-4.56-5.08 0-1.12.39-2.04 1.03-2.76-.1-.26-.45-1.3.1-2.72 0 0 .84-.27 2.75 1.05A9.3 9.3 0 0 1 12 6.84c.85 0 1.71.12 2.51.34 1.91-1.32 2.75-1.05 2.75-1.05.55 1.42.2 2.46.1 2.72.64.72 1.03 1.64 1.03 2.76 0 3.95-2.34 4.82-4.57 5.07.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.82 0 .27.18.59.69.49A10.26 10.26 0 0 0 22 12.25C22 6.59 17.52 2 12 2Z"
-      />
-    </Svg>
-  );
-}
-
-export function AuthModal({
-  visible,
-  initialMode = 'signin', // 'signin' | 'signup'
-  isDemoMode,
-  apiBaseUrl,
-  onClose,
-  onAuthSuccess,
-}) {
+export function AuthModal({ visible, initialMode = 'signin', apiBaseUrl, onClose, onAuthSuccess }) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
-  const {
-    clerkConfigured,
-    signInWithOAuth,
-    signInWithEmail,
-    signUpWithEmail,
-    verifyEmailCode,
-  } = useClerkAuthBridge();
-
   const [mode, setMode] = useState(initialMode);
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [verificationCode, setVerificationCode] = useState('');
-  const [pendingVerification, setPendingVerification] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [submittingLabel, setSubmittingLabel] = useState('Signing in…');
-  const [errorMsg, setErrorMsg] = useState(null);
+  const [code, setCode] = useState('');
+  const [challenge, setChallenge] = useState(null);
+  const [now, setNow] = useState(Date.now());
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  const [info, setInfo] = useState('');
+  const [allowExistingLogin, setAllowExistingLogin] = useState(false);
+  const busyRef = useRef(false);
+  const isSignUp = mode === 'signup';
+  const expiresIn = challenge ? Math.max(0, Math.ceil((challenge.expiresAt - now) / 1000)) : 0;
+  const cooldown = challenge ? Math.max(0, Math.ceil((challenge.resendAt - now) / 1000)) : 0;
 
   useEffect(() => {
-    if (visible) {
-      setMode(initialMode);
-      setErrorMsg(null);
-      setSubmitting(false);
-      setPendingVerification(false);
-      setVerificationCode('');
-    }
+    if (!visible) return;
+    setMode(initialMode === 'signup' ? 'signup' : 'signin');
+    setFullName(''); setEmail(''); setPassword(''); setShowPassword(false);
+    setCode(''); setChallenge(null); setError(''); setInfo(''); setAllowExistingLogin(false);
   }, [visible, initialMode]);
+  useEffect(() => {
+    if (!visible || !challenge) return undefined;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [visible, challenge]);
 
-  const isSignUp = mode === 'signup';
-
-  const handleSocialPress = async (strategy) => {
-    if (submitting) return;
-    const providerName = strategy === 'oauth_github' ? 'GitHub' : 'Google';
-    setErrorMsg(null);
-    setSubmitting(true);
-    setSubmittingLabel(`Continuing with ${providerName}…`);
-
-    if (clerkConfigured) {
-      const res = await signInWithOAuth(strategy);
-      setSubmitting(false);
-      if (!res.ok) {
-        setErrorMsg(res.error);
+  function backToForm() {
+    if (busyRef.current) return;
+    setChallenge(null); setCode(''); setPassword(''); setShowPassword(false);
+    setError(''); setInfo(''); setAllowExistingLogin(false);
+  }
+  function close() {
+    if (busyRef.current) return;
+    backToForm();
+    onClose();
+  }
+  function selectMode(next) {
+    if (busyRef.current) return;
+    backToForm(); setMode(next);
+  }
+  async function run(label, action) {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(label); setError('');
+    try { await action(); }
+    catch { setError('Something went wrong. Please try again.'); }
+    finally { busyRef.current = false; setBusy(''); }
+  }
+  function accept(session) {
+    setPassword(''); setCode(''); setChallenge(null); setError(''); setInfo('');
+    onAuthSuccess(session);
+  }
+  async function submit(ignorePending = false) {
+    if (busyRef.current) return;
+    if (challenge) {
+      if (Date.now() >= challenge.expiresAt) { setError('Code expired. Start sign-in again.'); return; }
+      if (!/^\d{6}$/.test(code)) { setError('Enter the six-digit code.'); return; }
+      return run('Verifying code…', async () => {
+        const result = await verifyLoginOtp({ challenge, code, password });
+        if (!result.ok) { setError(result.error); setCode(''); return; }
+        accept(result.session);
+      });
+    }
+    if (!validateEmail(email)) { setError('Enter a valid email address.'); return; }
+    if (!password || password.length > 128) { setError('Enter a valid password.'); return; }
+    if (isSignUp) {
+      if (fullName.trim().length < 2 || fullName.trim().length > 100) {
+        setError('Enter your full name (2–100 characters).'); return;
+      }
+      if (password.length < 8 || !/[A-Za-z]/.test(password) || !/[0-9]/.test(password)) {
+        setError('Use at least 8 characters, including a letter and a number.'); return;
+      }
+      return run('Creating registration…', async () => {
+        const result = await signUpUser({ fullName, email, password, baseUrl: apiBaseUrl });
+        if (!result.ok) { setError(result.error); return; }
+        // Registration creates a pending enrollment, not a signed-in user.
+        setMode('signin'); setEmail(result.email); setPassword(''); setShowPassword(false);
+        setInfo('Registration started. Sign in with your email and password, then verify the code. Your password becomes active after verification.');
+        setAllowExistingLogin(false);
+      });
+    }
+    return run('Sending verification code…', async () => {
+      const result = await signInUser({ email, password, baseUrl: apiBaseUrl, ignorePending });
+      if (!result.ok) {
+        setError(result.error);
+        setAllowExistingLogin(Boolean(result.hadPending && [401, 409].includes(result.status)));
         return;
       }
-      onClose();
-      return;
-    }
+      setEmail(result.challenge.email); setChallenge(result.challenge); setNow(Date.now());
+      setCode(''); setInfo(result.challenge.message); setAllowExistingLogin(false); setShowPassword(false);
+    });
+  }
+  async function resend() {
+    return run('Sending a new code…', async () => {
+      const result = await resendLoginOtp({ challenge });
+      if (!result.ok) { setError(result.error); return; }
+      setChallenge(result.challenge); setNow(Date.now()); setCode(''); setInfo(result.challenge.message);
+    });
+  }
+  async function google() {
+    return run('Connecting to Google…', async () => {
+      const result = await signInWithGoogle({ baseUrl: apiBaseUrl });
+      if (!result.ok) { setError(result.error); return; }
+      accept(result.session);
+    });
+  }
 
-    if (isDemoMode) {
-      const outcome = await signInWithDemoOAuth(strategy);
-      setSubmitting(false);
-      if (outcome.ok) {
-        onAuthSuccess(outcome.session);
-      }
-      return;
-    }
-
-    setSubmitting(false);
-    setErrorMsg(
-      `Add EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY in Frontend/.env to enable live ${providerName} sign-in via Clerk.`
-    );
-  };
-
-  const handleSubmitEmail = async () => {
-    if (submitting) return;
-    setErrorMsg(null);
-
-    if (pendingVerification) {
-      if (!verificationCode.trim()) {
-        setErrorMsg('Enter the verification code sent to your email.');
-        return;
-      }
-      setSubmitting(true);
-      setSubmittingLabel('Verifying email…');
-      const verifyRes = await verifyEmailCode(verificationCode);
-      setSubmitting(false);
-      if (!verifyRes.ok) {
-        setErrorMsg(verifyRes.error);
-        return;
-      }
-      setPassword('');
-      setPendingVerification(false);
-      onClose();
-      return;
-    }
-
-    if (isSignUp && fullName.trim().length < 2) {
-      setErrorMsg('Please enter your full name (at least 2 characters).');
-      return;
-    }
-    if (!validateEmail(email)) {
-      setErrorMsg('Please enter a valid email address.');
-      return;
-    }
-    if (!password || (isSignUp && password.length < 8)) {
-      setErrorMsg(
-        isSignUp
-          ? 'Password must be at least 8 characters long.'
-          : 'Please enter your password.'
-      );
-      return;
-    }
-
-    setSubmitting(true);
-    setSubmittingLabel(isSignUp ? 'Creating account…' : 'Signing in…');
-
-    if (clerkConfigured) {
-      if (isSignUp) {
-        const res = await signUpWithEmail({ fullName, email, password });
-        setSubmitting(false);
-        if (!res.ok) {
-          setErrorMsg(res.error);
-          return;
-        }
-        if (res.needsVerification) {
-          setPendingVerification(true);
-          return;
-        }
-        setPassword('');
-        onClose();
-        return;
-      }
-
-      const res = await signInWithEmail(email, password);
-      setSubmitting(false);
-      if (!res.ok) {
-        setErrorMsg(res.error);
-        return;
-      }
-      setPassword('');
-      onClose();
-      return;
-    }
-
-    const outcome = isSignUp
-      ? await signUpUser({
-          fullName,
-          email,
-          password,
-          useDemoMode: isDemoMode,
-          baseUrl: apiBaseUrl,
-        })
-      : await signInUser({
-          email,
-          password,
-          useDemoMode: isDemoMode,
-          baseUrl: apiBaseUrl,
-        });
-
-    setSubmitting(false);
-
-    if (!outcome.ok) {
-      setErrorMsg(outcome.error);
-      return;
-    }
-
-    setPassword('');
-    onAuthSuccess(outcome.session);
-  };
-
+  const inputBox = [styles.inputBox, { backgroundColor: theme.surfaceMuted, borderColor: theme.border }];
+  const inputStyle = [styles.input, { color: theme.text }];
+  const labelStyle = [styles.fieldLabel, { color: theme.textMuted }];
   return (
-    <Modal
-      visible={visible}
-      animationType="fade"
-      onRequestClose={onClose}
-      statusBarTranslucent
-    >
-      <KeyboardAvoidingView
-        style={[styles.root, { backgroundColor: theme.background }]}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      >
-        <View
-          style={[
-            styles.topBar,
-            {
-              paddingTop: Math.max(insets.top, 16) + 4,
-              borderBottomColor: theme.border,
-            },
-          ]}
-        >
-          <ModeBadge isDemo={!clerkConfigured && isDemoMode} compact />
-          <MinimalPressable
-            onPress={onClose}
-            accessibilityLabel="Close sign in screen"
-            style={[
-              styles.closeBtn,
-              {
-                backgroundColor: theme.surfaceSecondary,
-                borderColor: theme.border,
-              },
-            ]}
-          >
+    <Modal visible={visible} animationType="fade" onRequestClose={close} statusBarTranslucent>
+      <KeyboardAvoidingView style={[styles.root, { backgroundColor: theme.background }]}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <View style={[styles.topBar, { paddingTop: Math.max(insets.top, 16) + 4, borderBottomColor: theme.border }]}>
+          <ModeBadge isDemo={false} compact />
+          <MinimalPressable onPress={close} disabled={!!busy} accessibilityLabel="Close sign in screen"
+            style={[styles.closeBtn, { backgroundColor: theme.surfaceSecondary, borderColor: theme.border }]}>
             <X size={18} color={theme.heading} />
           </MinimalPressable>
         </View>
-
-        <ScrollView
-          contentContainerStyle={[
-            styles.scrollContent,
-            { paddingBottom: Math.max(insets.bottom, 24) + 16 },
-          ]}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
-        >
-          <FadeView triggerKey={`${mode}-${pendingVerification}`}>
+        <ScrollView contentContainerStyle={[styles.scrollContent, { paddingBottom: Math.max(insets.bottom, 24) + 16 }]}
+          keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+          <FadeView triggerKey={`${mode}-${!!challenge}`}>
             <View style={styles.brandIntro}>
               <BrandMark size={48} />
               <Text style={[styles.title, { color: theme.heading }]}>
-                {pendingVerification
-                  ? 'Check your email'
-                  : isSignUp
-                    ? 'Create your account'
-                    : 'Welcome back'}
+                {challenge ? 'Verify your email' : isSignUp ? 'Create your account' : 'Welcome back'}
               </Text>
               <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
-                {pendingVerification
-                  ? `Enter the verification code sent to ${email.trim().toLowerCase()}.`
-                  : isSignUp
-                    ? 'Sign up with Google, GitHub, or email to personalize NutriGoa.'
-                    : 'Sign in with Google, GitHub, or your NutriGoa email.'}
+                {challenge ? `Enter the six-digit verification code sent to ${challenge.email}.` :
+                  isSignUp ? 'Register with your email or continue with Google.' : 'Sign in with your email, password and verification code, or use Google.'}
               </Text>
             </View>
-
-            {!pendingVerification ? (
-              <>
-                {/* Social Sign In Buttons (Clerk OAuth) */}
-                <View style={styles.socialCol}>
-                  <MinimalPressable
-                    onPress={() => handleSocialPress('oauth_google')}
-                    disabled={submitting}
-                    accessibilityLabel="Continue with Google"
-                    style={[
-                      styles.socialBtn,
-                      {
-                        backgroundColor: theme.surface,
-                        borderColor: theme.borderStrong,
-                        opacity: submitting ? 0.6 : 1,
-                      },
-                    ]}
-                  >
-                    <GoogleLogo size={18} />
-                    <Text
-                      style={[styles.socialBtnText, { color: theme.headingStrong }]}
-                    >
-                      Continue with Google
-                    </Text>
+            {!challenge && <>
+              <View style={styles.socialCol}>
+                <MinimalPressable onPress={google} disabled={!!busy} accessibilityLabel="Continue with Google"
+                  style={[styles.socialBtn, { backgroundColor: theme.surface, borderColor: theme.borderStrong, opacity: busy ? 0.6 : 1 }]}>
+                  <GoogleLogo size={18} />
+                  <Text style={[styles.socialBtnText, { color: theme.headingStrong }]}>Continue with Google</Text>
+                </MinimalPressable>
+              </View>
+              <View style={styles.dividerRow}>
+                <View style={[styles.dividerLine, { backgroundColor: theme.border }]} />
+                <Text style={[styles.dividerText, { color: theme.textMuted }]}>OR WITH EMAIL</Text>
+                <View style={[styles.dividerLine, { backgroundColor: theme.border }]} />
+              </View>
+              <View style={styles.modeRow}>
+                {[{ key: 'signin', label: 'Sign In' }, { key: 'signup', label: 'Sign Up' }].map(tab => (
+                  <MinimalPressable key={tab.key} disabled={!!busy} onPress={() => selectMode(tab.key)}
+                    style={[styles.modePill, { backgroundColor: mode === tab.key ? theme.accentSoft : theme.surfaceMuted,
+                      borderColor: mode === tab.key ? theme.accent : theme.border }]}>
+                    <Text style={[styles.modePillText, { color: mode === tab.key ? theme.accentText : theme.textSecondary }]}>{tab.label}</Text>
                   </MinimalPressable>
-
-                  <MinimalPressable
-                    onPress={() => handleSocialPress('oauth_github')}
-                    disabled={submitting}
-                    accessibilityLabel="Continue with GitHub"
-                    style={[
-                      styles.socialBtn,
-                      {
-                        backgroundColor: theme.surface,
-                        borderColor: theme.borderStrong,
-                        opacity: submitting ? 0.6 : 1,
-                      },
-                    ]}
-                  >
-                    <GitHubLogo size={18} color={theme.headingStrong} />
-                    <Text
-                      style={[styles.socialBtnText, { color: theme.headingStrong }]}
-                    >
-                      Continue with GitHub
-                    </Text>
-                  </MinimalPressable>
-                </View>
-
-                {/* Divider */}
-                <View style={styles.dividerRow}>
-                  <View
-                    style={[styles.dividerLine, { backgroundColor: theme.border }]}
-                  />
-                  <Text style={[styles.dividerText, { color: theme.textMuted }]}>
-                    OR WITH EMAIL
-                  </Text>
-                  <View
-                    style={[styles.dividerLine, { backgroundColor: theme.border }]}
-                  />
-                </View>
-
-                {/* Sign In / Sign Up Switcher */}
-                <View
-                  style={[
-                    styles.segmentedWrap,
-                    {
-                      backgroundColor: theme.surfaceSecondary,
-                      borderColor: theme.border,
-                    },
-                  ]}
-                >
-                  {[
-                    { key: 'signin', label: 'Sign In' },
-                    { key: 'signup', label: 'Sign Up' },
-                  ].map((tab) => {
-                    const active = mode === tab.key;
-                    return (
-                      <MinimalPressable
-                        key={tab.key}
-                        onPress={() => {
-                          setMode(tab.key);
-                          setErrorMsg(null);
-                        }}
-                        style={[
-                          styles.segmentBtn,
-                          active && { backgroundColor: theme.primary },
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.segmentText,
-                            { color: active ? theme.onPrimary : theme.heading },
-                          ]}
-                        >
-                          {tab.label}
-                        </Text>
-                      </MinimalPressable>
-                    );
-                  })}
-                </View>
-              </>
-            ) : null}
-
-            {/* Form Card */}
-            <View
-              style={[
-                styles.formCard,
-                {
-                  backgroundColor: theme.surface,
-                  borderColor: theme.border,
-                  shadowColor: theme.shadowColor,
-                },
-              ]}
-            >
-              {pendingVerification ? (
+                ))}
+              </View>
+            </>}
+            <View style={[styles.formCard, { backgroundColor: theme.surface, borderColor: theme.border, shadowColor: theme.shadowColor }]}>
+              {!!info && <View style={[styles.infoBox, { backgroundColor: theme.statusSuccessSoft, borderColor: theme.borderStrong }]}>
+                <CheckCircle2 size={16} color={theme.statusSuccess} />
+                <Text style={[styles.infoText, { color: theme.text }]}>{info}</Text>
+              </View>}
+              {challenge ? <>
                 <View style={styles.fieldGroup}>
-                  <Text style={[styles.fieldLabel, { color: theme.textMuted }]}>
-                    VERIFICATION CODE
-                  </Text>
-                  <View
-                    style={[
-                      styles.inputBox,
-                      {
-                        backgroundColor: theme.surfaceMuted,
-                        borderColor: theme.border,
-                      },
-                    ]}
-                  >
+                  <Text style={labelStyle}>6-DIGIT OTP CODE</Text>
+                  <View style={inputBox}>
                     <KeyRound size={17} color={theme.textMuted} />
-                    <TextInput
-                      value={verificationCode}
-                      onChangeText={setVerificationCode}
-                      placeholder="123456"
-                      placeholderTextColor={theme.textMuted}
-                      keyboardType="number-pad"
-                      style={[styles.input, { color: theme.text }]}
-                    />
+                    <TextInput value={code} editable={!busy && expiresIn > 0} onChangeText={value => setCode(value.replace(/[^0-9]/g, '').slice(0, 6))}
+                      placeholder="••••••" placeholderTextColor={theme.textMuted} keyboardType="number-pad" maxLength={6}
+                      textContentType="oneTimeCode" accessibilityLabel="Verification code" style={[styles.otpInput, { color: theme.headingStrong }]} />
                   </View>
+                  <Text style={[styles.linkText, { color: theme.textMuted }]}>{expiresIn > 0 ? `Code expires in ${Math.floor(expiresIn / 60)}:${String(expiresIn % 60).padStart(2, '0')}` : 'Code expired. Start sign-in again.'}</Text>
                 </View>
-              ) : (
-                <>
-                  {isSignUp ? (
-                    <View style={styles.fieldGroup}>
-                      <Text
-                        style={[styles.fieldLabel, { color: theme.textMuted }]}
-                      >
-                        FULL NAME
-                      </Text>
-                      <View
-                        style={[
-                          styles.inputBox,
-                          {
-                            backgroundColor: theme.surfaceMuted,
-                            borderColor: theme.border,
-                          },
-                        ]}
-                      >
-                        <User size={17} color={theme.textMuted} />
-                        <TextInput
-                          value={fullName}
-                          onChangeText={setFullName}
-                          placeholder="Asha Naik"
-                          placeholderTextColor={theme.textMuted}
-                          autoCapitalize="words"
-                          style={[styles.input, { color: theme.text }]}
-                        />
-                      </View>
-                    </View>
-                  ) : null}
-
-                  <View style={styles.fieldGroup}>
-                    <Text style={[styles.fieldLabel, { color: theme.textMuted }]}>
-                      EMAIL ADDRESS
+                <View style={styles.otpFooterRow}>
+                  <MinimalPressable disabled={!!busy} onPress={backToForm}>
+                    <Text style={[styles.linkText, { color: theme.textSecondary }]}>Back to sign in</Text>
+                  </MinimalPressable>
+                  <MinimalPressable disabled={!!busy || cooldown > 0 || expiresIn === 0} onPress={resend} style={styles.resendRow}>
+                    <RefreshCw size={13} color={cooldown || !expiresIn ? theme.textMuted : theme.heading} />
+                    <Text style={[styles.linkText, { color: cooldown || !expiresIn ? theme.textMuted : theme.heading }]}>
+                      {cooldown > 0 ? `Resend in ${cooldown}s` : 'Resend OTP'}
                     </Text>
-                    <View
-                      style={[
-                        styles.inputBox,
-                        {
-                          backgroundColor: theme.surfaceMuted,
-                          borderColor: theme.border,
-                        },
-                      ]}
-                    >
-                      <Mail size={17} color={theme.textMuted} />
-                      <TextInput
-                        value={email}
-                        onChangeText={setEmail}
-                        placeholder="you@example.com"
-                        placeholderTextColor={theme.textMuted}
-                        keyboardType="email-address"
-                        autoCapitalize="none"
-                        autoCorrect={false}
-                        style={[styles.input, { color: theme.text }]}
-                      />
-                    </View>
-                  </View>
-
-                  <View style={styles.fieldGroup}>
-                    <Text style={[styles.fieldLabel, { color: theme.textMuted }]}>
-                      PASSWORD {isSignUp ? '(MIN 8 CHARACTERS)' : ''}
-                    </Text>
-                    <View
-                      style={[
-                        styles.inputBox,
-                        {
-                          backgroundColor: theme.surfaceMuted,
-                          borderColor: theme.border,
-                        },
-                      ]}
-                    >
-                      <Lock size={17} color={theme.textMuted} />
-                      <TextInput
-                        value={password}
-                        onChangeText={setPassword}
-                        placeholder="••••••••"
-                        placeholderTextColor={theme.textMuted}
-                        secureTextEntry={!showPassword}
-                        autoCapitalize="none"
-                        style={[styles.input, { color: theme.text }]}
-                      />
-                      <MinimalPressable
-                        onPress={() => setShowPassword((prev) => !prev)}
-                        hitSlop={8}
-                        accessibilityLabel={
-                          showPassword ? 'Hide password' : 'Show password'
-                        }
-                      >
-                        {showPassword ? (
-                          <EyeOff size={17} color={theme.textMuted} />
-                        ) : (
-                          <Eye size={17} color={theme.textMuted} />
-                        )}
-                      </MinimalPressable>
-                    </View>
-                  </View>
-                </>
-              )}
-
-              {errorMsg ? (
-                <View
-                  style={[
-                    styles.errorBox,
-                    {
-                      backgroundColor: theme.statusErrorSoft,
-                      borderColor: theme.statusError,
-                    },
-                  ]}
-                >
-                  <AlertCircle size={16} color={theme.statusError} />
-                  <Text style={[styles.errorText, { color: theme.text }]}>
-                    {errorMsg}
-                  </Text>
+                  </MinimalPressable>
                 </View>
-              ) : null}
-
-              {submitting ? (
-                <View style={styles.loaderWrap}>
-                  <BotanicalLoader size="sm" label={submittingLabel} />
+              </> : <>
+                {isSignUp && <View style={styles.fieldGroup}>
+                  <Text style={labelStyle}>FULL NAME</Text>
+                  <View style={inputBox}>
+                    <User size={17} color={theme.textMuted} />
+                    <TextInput value={fullName} onChangeText={setFullName} editable={!busy} maxLength={100} placeholder="Asha Naik"
+                      placeholderTextColor={theme.textMuted} autoCapitalize="words" style={inputStyle} accessibilityLabel="Full name" />
+                  </View>
+                </View>}
+                <View style={styles.fieldGroup}>
+                  <Text style={labelStyle}>EMAIL ADDRESS</Text>
+                  <View style={inputBox}>
+                    <Mail size={17} color={theme.textMuted} />
+                    <TextInput value={email} onChangeText={value => { setEmail(value); setAllowExistingLogin(false); }} editable={!busy} maxLength={255}
+                      placeholder="you@example.com" placeholderTextColor={theme.textMuted} keyboardType="email-address" autoCapitalize="none" autoCorrect={false}
+                      style={inputStyle} accessibilityLabel="Email address" />
+                  </View>
                 </View>
-              ) : (
-                <MinimalPressable
-                  onPress={handleSubmitEmail}
-                  style={[
-                    styles.submitBtn,
-                    { backgroundColor: theme.primary },
-                  ]}
-                >
-                  <Text
-                    style={[styles.submitText, { color: theme.onPrimary }]}
-                  >
-                    {pendingVerification
-                      ? 'Verify Email'
-                      : isSignUp
-                        ? 'Create Account'
-                        : 'Sign In'}
+                <View style={styles.fieldGroup}>
+                  <Text style={labelStyle}>PASSWORD{isSignUp ? ' (MIN 8 CHARACTERS)' : ''}</Text>
+                  <View style={inputBox}>
+                    <Lock size={17} color={theme.textMuted} />
+                    <TextInput value={password} onChangeText={setPassword} editable={!busy} maxLength={128} placeholder="••••••••"
+                      placeholderTextColor={theme.textMuted} secureTextEntry={!showPassword} autoCapitalize="none" autoCorrect={false}
+                      textContentType={isSignUp ? 'newPassword' : 'password'} style={inputStyle} accessibilityLabel="Password" />
+                    <MinimalPressable onPress={() => setShowPassword(prev => !prev)} disabled={!!busy} hitSlop={8}
+                      accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}>
+                      {showPassword ? <EyeOff size={17} color={theme.textMuted} /> : <Eye size={17} color={theme.textMuted} />}
+                    </MinimalPressable>
+                  </View>
+                </View>
+              </>}
+              {!!error && <View style={[styles.errorBox, { backgroundColor: theme.statusErrorSoft, borderColor: theme.statusError }]}>
+                <AlertCircle size={16} color={theme.statusError} />
+                <Text style={[styles.errorText, { color: theme.text }]}>{error}</Text>
+              </View>}
+              {busy ? <View style={styles.loaderWrap}><BotanicalLoader size="sm" label={busy} /></View> : <>
+                <MinimalPressable onPress={() => submit(false)} disabled={!!challenge && expiresIn === 0}
+                  style={[styles.submitBtn, { backgroundColor: theme.primary, opacity: challenge && !expiresIn ? 0.5 : 1 }]}>
+                  <Text style={[styles.submitText, { color: theme.onPrimary }]}>
+                    {challenge ? 'Verify Code & Sign In' : isSignUp ? 'Create Account' : 'Send Verification Code'}
                   </Text>
                 </MinimalPressable>
-              )}
+                {!challenge && !isSignUp && allowExistingLogin && <MinimalPressable onPress={() => submit(true)} style={styles.guestBtn}>
+                  <Text style={[styles.linkText, { color: theme.heading }]}>Already activated? Sign in as an existing account</Text>
+                </MinimalPressable>}
+              </>}
             </View>
-
-            {!clerkConfigured ? (
-              <View
-                style={[
-                  styles.demoNote,
-                  {
-                    backgroundColor: theme.accentSoft,
-                    borderColor: theme.accent,
-                  },
-                ]}
-              >
-                <Text style={[styles.demoNoteText, { color: theme.accentText }]}>
-                  Clerk key not set: add EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY in Frontend/.env for live Google & GitHub OAuth. Demo Mode previews social sign-in locally.
-                </Text>
-              </View>
-            ) : null}
-
-            <MinimalPressable onPress={onClose} style={styles.guestBtn}>
-              <Text style={[styles.guestText, { color: theme.textSecondary }]}>
-                Continue without signing in
-              </Text>
+            <MinimalPressable onPress={close} disabled={!!busy} style={styles.guestBtn}>
+              <Text style={[styles.guestText, { color: theme.textSecondary }]}>Continue without signing in</Text>
             </MinimalPressable>
           </FadeView>
         </ScrollView>
@@ -692,7 +392,7 @@ const styles = StyleSheet.create({
     padding: 4,
     borderRadius: RADII.md,
     borderWidth: 1,
-    marginBottom: 14,
+    marginBottom: 12,
   },
   segmentBtn: {
     flex: 1,
@@ -704,6 +404,22 @@ const styles = StyleSheet.create({
   segmentText: {
     fontFamily: FONT_SANS,
     fontSize: 13.5,
+    fontWeight: '700',
+  },
+  modeRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 12,
+  },
+  modePill: {
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: RADII.pill,
+    borderWidth: 1,
+  },
+  modePillText: {
+    fontFamily: FONT_SANS,
+    fontSize: 12,
     fontWeight: '700',
   },
   formCard: {
@@ -740,6 +456,43 @@ const styles = StyleSheet.create({
     fontFamily: FONT_SANS,
     fontSize: 14.5,
   },
+  otpInput: {
+    flex: 1,
+    fontFamily: FONT_SANS,
+    fontSize: 20,
+    fontWeight: '700',
+    letterSpacing: 6,
+  },
+  otpFooterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: -2,
+  },
+  resendRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  linkText: {
+    fontFamily: FONT_SANS,
+    fontSize: 12.5,
+    fontWeight: '600',
+  },
+  infoBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    padding: 11,
+    borderRadius: RADII.md,
+    borderWidth: 1,
+    gap: 8,
+  },
+  infoText: {
+    flex: 1,
+    fontFamily: FONT_SANS,
+    fontSize: 12.5,
+    lineHeight: 18,
+  },
   errorBox: {
     flexDirection: 'row',
     alignItems: 'flex-start',
@@ -769,18 +522,6 @@ const styles = StyleSheet.create({
     fontFamily: FONT_SANS,
     fontSize: 15,
     fontWeight: '700',
-  },
-  demoNote: {
-    padding: 12,
-    borderRadius: RADII.md,
-    borderWidth: 1,
-    marginBottom: 6,
-  },
-  demoNoteText: {
-    fontFamily: FONT_SANS,
-    fontSize: 12,
-    lineHeight: 17,
-    textAlign: 'center',
   },
   guestBtn: {
     alignItems: 'center',

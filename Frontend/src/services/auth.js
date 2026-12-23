@@ -1,277 +1,352 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as SecureStore from 'expo-secure-store';
+import * as WebBrowser from 'expo-web-browser';
+import * as Linking from 'expo-linking';
+import Constants from 'expo-constants';
+import { Platform } from 'react-native';
 import { DEFAULT_API_BASE_URL } from './api';
 
-const AUTH_SESSION_KEY = '@nutrigoa/auth_session';
-const DEMO_USERS_KEY = '@nutrigoa/demo_users';
-const AUTH_TIMEOUT_MS = 10000;
-const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// The backend, not the mobile client, issues and authorizes all sessions.
+const SESSION_KEY = '@nutrigoa/auth_session_v2';
+const ACCESS_KEY = 'nutrigoa_access_token_v2';
+const REFRESH_KEY = 'nutrigoa_refresh_token_v2';
+const REGISTRATION_KEY = 'nutrigoa_pending_registration_v2';
+const REDIRECT = 'nutrigoa://auth/callback';
+const TIMEOUT_MS = 180000;
+let sessionQueue = Promise.resolve();
+let oauthBusy = false;
 
-export function validateEmail(email) {
-  return EMAIL_REGEX.test((email || '').trim().toLowerCase());
+// Serialize storage changes and refresh-token rotation.
+function serialized(fn) {
+  const result = sessionQueue.then(fn, fn);
+  sessionQueue = result.catch(() => {});
+  return result;
+}
+export function normalizeBaseUrl(baseUrl) {
+  return (baseUrl || DEFAULT_API_BASE_URL).trim().replace(/\/+$/, '');
+}
+const normalizeEmail = email => (email || '').trim().toLowerCase();
+export const validateEmail = email => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizeEmail(email));
+const failure = (error, status) => ({ ok: false, error, status });
+
+async function request(baseUrl, path, body, token, method = 'POST') {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  try {
+    const res = await fetch(`${normalizeBaseUrl(baseUrl)}/api/auth${path}`, {
+      method,
+      headers: {
+        Accept: 'application/json',
+        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      signal: controller.signal,
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) {
+      const message = typeof data?.detail === 'string' ? data.detail :
+        res.status === 422 ? 'Check the information entered and try again.' :
+        `Authentication request failed (HTTP ${res.status}).`;
+      return failure(message, res.status);
+    }
+    return { ok: true, data };
+  } catch (error) {
+    return failure(error?.name === 'AbortError'
+      ? 'The request timed out. Check your email or restart sign-in before retrying.'
+      : 'Could not reach NutriGoa backend. Check your network and API address.');
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
-export async function loadAuthSession() {
-  try {
-    const raw = await AsyncStorage.getItem(AUTH_SESSION_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (!parsed || !parsed.user || !parsed.user.email) {
-      return null;
-    }
-    return parsed;
-  } catch {
+function createSession(data, baseUrl) {
+  if (data?.user?.auth_provider !== 'supabase' || !data.user.user_id ||
+      !data.access_token || !data.refresh_token) {
+    throw new Error('Incomplete session returned by backend.');
+  }
+  const seconds = Number(data.expires_in);
+  return {
+    user: data.user,
+    accessToken: data.access_token,
+    refreshToken: data.refresh_token,
+    expiresAt: Date.now() + (Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : 0),
+    baseUrl: normalizeBaseUrl(baseUrl),
+    isDemo: false,
+    syncedToDb: true,
+  };
+}
+
+async function clearUnlocked() {
+  await Promise.all([
+    AsyncStorage.removeItem(SESSION_KEY),
+    SecureStore.deleteItemAsync(ACCESS_KEY),
+    SecureStore.deleteItemAsync(REFRESH_KEY),
+  ]);
+}
+async function loadUnlocked() {
+  const raw = await AsyncStorage.getItem(SESSION_KEY);
+  if (!raw) return null;
+  let profile;
+  try { profile = JSON.parse(raw); } catch { await clearUnlocked(); return null; }
+  const [accessToken, refreshToken] = await Promise.all([
+    SecureStore.getItemAsync(ACCESS_KEY), SecureStore.getItemAsync(REFRESH_KEY),
+  ]);
+  if (profile?.user?.auth_provider !== 'supabase' || !profile.baseUrl || !accessToken || !refreshToken) {
+    await clearUnlocked();
     return null;
   }
+  return { ...profile, accessToken, refreshToken };
 }
-
-export async function saveAuthSession(session) {
-  await AsyncStorage.setItem(AUTH_SESSION_KEY, JSON.stringify(session)).catch(() => {});
-  return session;
-}
-
-export async function clearAuthSession() {
-  await AsyncStorage.removeItem(AUTH_SESSION_KEY).catch(() => {});
-}
-
-async function loadDemoUsers() {
+async function saveUnlocked(session) {
+  if (session?.user?.auth_provider !== 'supabase' || !session.baseUrl || !session.accessToken || !session.refreshToken) {
+    throw new Error('Invalid authenticated session.');
+  }
+  const { accessToken, refreshToken, ...profile } = session;
+  // A partial write must not restore mixed credentials on the next launch.
+  await AsyncStorage.removeItem(SESSION_KEY);
   try {
-    const raw = await AsyncStorage.getItem(DEMO_USERS_KEY);
-    const parsed = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed : [];
+    await SecureStore.setItemAsync(ACCESS_KEY, accessToken);
+    await SecureStore.setItemAsync(REFRESH_KEY, refreshToken);
+    await AsyncStorage.setItem(SESSION_KEY, JSON.stringify(profile));
+    return session;
+  } catch (error) {
+    await clearUnlocked().catch(() => {});
+    throw error;
+  }
+}
+export const loadAuthSession = () => serialized(loadUnlocked);
+export const saveAuthSession = session => serialized(() => saveUnlocked(session));
+export const clearAuthSession = () => serialized(clearUnlocked);
+export async function clearLegacyDemoUsers() {
+  await AsyncStorage.removeItem('@nutrigoa/demo_users');
+}
+export async function clearLegacyAuthStorage() {
+  await Promise.all([
+    AsyncStorage.removeItem('@nutrigoa/auth_session'), clearLegacyDemoUsers(),
+    SecureStore.deleteItemAsync('nutrigoa_access_token'),
+    SecureStore.deleteItemAsync('nutrigoa_refresh_token'),
+  ]);
+}
+
+// Deferred registration: token only, never a password. One pending account per device.
+export async function loadPendingRegistration({ email, baseUrl }) {
+  const raw = await SecureStore.getItemAsync(REGISTRATION_KEY);
+  if (!raw) return null;
+  let pending;
+  try { pending = JSON.parse(raw); } catch { return null; }
+  if (pending.expiresAt <= Date.now()) {
+    await SecureStore.deleteItemAsync(REGISTRATION_KEY);
+    return null;
+  }
+  return pending.email === normalizeEmail(email) && pending.baseUrl === normalizeBaseUrl(baseUrl)
+    ? pending : null;
+}
+export async function discardPendingRegistration({ email, baseUrl }) {
+  if (await loadPendingRegistration({ email, baseUrl })) {
+    await SecureStore.deleteItemAsync(REGISTRATION_KEY);
+  }
+}
+export async function signUpUser({ fullName, email, password, baseUrl }) {
+  const cleanEmail = normalizeEmail(email);
+  const result = await request(baseUrl, '/signup', {
+    full_name: fullName.trim(), email: cleanEmail, password,
+  });
+  if (!result.ok) return result;
+  if (!result.data?.success || !result.data?.registration_token) {
+    return failure('Registration response was incomplete.');
+  }
+  try {
+    await SecureStore.setItemAsync(REGISTRATION_KEY, JSON.stringify({
+      email: cleanEmail, baseUrl: normalizeBaseUrl(baseUrl),
+      token: result.data.registration_token,
+      expiresAt: Date.now() + Number(result.data.expires_in_seconds || 86400) * 1000,
+    }));
+    return { ok: true, email: cleanEmail, message: result.data.message };
   } catch {
-    return [];
+    return failure('Could not securely save registration. Please restart registration.');
   }
 }
-
-async function fetchAuthJson(url, options = {}) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), AUTH_TIMEOUT_MS);
-  try {
-    const res = await fetch(url, { ...options, signal: controller.signal });
-    let data = null;
-    try {
-      data = await res.json();
-    } catch {
-      data = null;
-    }
-    return { res, data };
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-function extractErrorMessage(data, fallback) {
-  if (!data) return fallback;
-  if (typeof data.detail === 'string') return data.detail;
-  if (Array.isArray(data.detail) && data.detail[0]?.msg) {
-    return data.detail[0].msg;
-  }
-  return fallback;
-}
-
-export async function signUpUser({
-  fullName,
-  email,
-  password,
-  useDemoMode = true,
-  baseUrl = DEFAULT_API_BASE_URL,
-}) {
-  const cleanName = (fullName || '').trim().replace(/\s+/g, ' ');
-  const cleanEmail = (email || '').trim().toLowerCase();
-
-  if (cleanName.length < 2) {
-    return { ok: false, error: 'Please enter your full name (at least 2 characters).' };
-  }
-  if (!validateEmail(cleanEmail)) {
-    return { ok: false, error: 'Please enter a valid email address.' };
-  }
-  if (!password || password.length < 8) {
-    return { ok: false, error: 'Password must be at least 8 characters long.' };
-  }
-
-  if (useDemoMode) {
-    await new Promise((r) => setTimeout(r, 450));
-    const users = await loadDemoUsers();
-    if (users.some((u) => u.email === cleanEmail)) {
-      return { ok: false, error: 'A local demo account with this email already exists.' };
-    }
-    const demoUser = {
-      user_id: `demo_${Date.now()}`,
-      full_name: cleanName,
-      email: cleanEmail,
-      is_active: true,
-      created_at: new Date().toISOString(),
-    };
-    const nextUsers = [...users, { ...demoUser, password }];
-    await AsyncStorage.setItem(DEMO_USERS_KEY, JSON.stringify(nextUsers)).catch(() => {});
-    const session = { user: demoUser, accessToken: null, isDemo: true };
-    await saveAuthSession(session);
-    return { ok: true, session };
-  }
-
-  const cleanBase = (baseUrl || DEFAULT_API_BASE_URL).trim().replace(/\/+$/, '');
-  try {
-    const { res, data } = await fetchAuthJson(`${cleanBase}/api/auth/signup`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-      body: JSON.stringify({
-        full_name: cleanName,
-        email: cleanEmail,
-        password,
-      }),
-    });
-
-    if (!res.ok) {
-      return {
-        ok: false,
-        error: extractErrorMessage(data, `Could not create account (HTTP ${res.status}).`),
-      };
-    }
-
-    const session = {
-      user: data.user,
-      accessToken: data.access_token,
-      isDemo: false,
-    };
-    await saveAuthSession(session);
-    return { ok: true, session };
-  } catch (err) {
-    return {
-      ok: false,
-      error:
-        err?.name === 'AbortError'
-          ? 'Sign up request timed out. Check your API connection.'
-          : 'Could not reach the NutriGoa backend. Switch to Demo Mode in Profile to test locally.',
-    };
-  }
-}
-
-export async function signInUser({
-  email,
-  password,
-  useDemoMode = true,
-  baseUrl = DEFAULT_API_BASE_URL,
-}) {
-  const cleanEmail = (email || '').trim().toLowerCase();
-
-  if (!validateEmail(cleanEmail)) {
-    return { ok: false, error: 'Please enter a valid email address.' };
-  }
-  if (!password) {
-    return { ok: false, error: 'Please enter your password.' };
-  }
-
-  if (useDemoMode) {
-    await new Promise((r) => setTimeout(r, 450));
-    const users = await loadDemoUsers();
-    const match = users.find((u) => u.email === cleanEmail && u.password === password);
-    if (!match) {
-      return {
-        ok: false,
-        error: 'No matching local demo account found. Tap Sign Up to create one first.',
-      };
-    }
-    const { password: _unused, ...safeUser } = match;
-    const session = { user: safeUser, accessToken: null, isDemo: true };
-    await saveAuthSession(session);
-    return { ok: true, session };
-  }
-
-  const cleanBase = (baseUrl || DEFAULT_API_BASE_URL).trim().replace(/\/+$/, '');
-  try {
-    const { res, data } = await fetchAuthJson(`${cleanBase}/api/auth/signin`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-      body: JSON.stringify({
-        email: cleanEmail,
-        password,
-      }),
-    });
-
-    if (!res.ok) {
-      return {
-        ok: false,
-        error: extractErrorMessage(data, `Sign in failed (HTTP ${res.status}).`),
-      };
-    }
-
-    const session = {
-      user: data.user,
-      accessToken: data.access_token,
-      isDemo: false,
-    };
-    await saveAuthSession(session);
-    return { ok: true, session };
-  } catch (err) {
-    return {
-      ok: false,
-      error:
-        err?.name === 'AbortError'
-          ? 'Sign in request timed out. Check your API connection.'
-          : 'Could not reach the NutriGoa backend. Switch to Demo Mode in Profile to test locally.',
-    };
-  }
-}
-
-export async function signInWithDemoOAuth(provider) {
-  await new Promise((r) => setTimeout(r, 450));
-  const label = provider === 'oauth_github' ? 'GitHub' : 'Google';
-  const demoUser = {
-    user_id: `demo_${provider}_${Date.now()}`,
-    auth_provider: `demo_${provider}`,
-    full_name: `Asha (${label} Demo)`,
-    email: `asha.${label.toLowerCase()}@demo.local`,
-    is_active: true,
-    created_at: new Date().toISOString(),
+function makeChallenge(data, email, baseUrl, registrationToken) {
+  if (!data?.challenge_token || data.otp_required !== true) throw new Error('Incomplete login challenge.');
+  const now = Date.now();
+  const seconds = Number(data.expires_in_seconds);
+  if (!Number.isFinite(seconds) || seconds <= 0) throw new Error('Invalid challenge expiry.');
+  return {
+    challengeToken: data.challenge_token, email, baseUrl: normalizeBaseUrl(baseUrl),
+    registrationToken, isFirstLogin: Boolean(data.is_first_login),
+    expiresAt: now + seconds * 1000, resendAt: now + 60000,
+    message: data.message || 'Verification code sent to your email.',
   };
-  const session = { user: demoUser, accessToken: null, isDemo: true };
-  await saveAuthSession(session);
-  return { ok: true, session };
+}
+export async function signInUser({ email, password, baseUrl, ignorePending = false }) {
+  const cleanEmail = normalizeEmail(email);
+  try {
+    const pending = ignorePending ? null : await loadPendingRegistration({ email: cleanEmail, baseUrl });
+    const result = await request(baseUrl, '/login', {
+      email: cleanEmail, password, ...(pending ? { registration_token: pending.token } : {}),
+    });
+    if (!result.ok) return { ...result, hadPending: Boolean(pending) };
+    return { ok: true, challenge: makeChallenge(result.data, cleanEmail, baseUrl, pending?.token || null) };
+  } catch { return failure('Could not start verification. Please try again.'); }
+}
+export async function resendLoginOtp({ challenge }) {
+  if (!challenge || Date.now() >= challenge.expiresAt) return failure('Challenge expired. Start sign-in again.');
+  if (Date.now() < challenge.resendAt) return failure('Wait before requesting another code.');
+  const result = await request(challenge.baseUrl, '/login/resend', { challenge_token: challenge.challengeToken });
+  if (!result.ok) return result;
+  try {
+    const replacement = makeChallenge({ ...result.data, is_first_login: challenge.isFirstLogin,
+      otp_required: result.data?.otp_required ?? true }, challenge.email, challenge.baseUrl, challenge.registrationToken);
+    return { ok: true, challenge: replacement };
+  } catch { return failure('Resend response incomplete. Start sign-in again.'); }
+}
+async function acceptSession(result, baseUrl) {
+  if (!result.ok) return result;
+  try {
+    const session = createSession(result.data, baseUrl);
+    await saveUnlocked(session);
+    // Registration cleanup is best effort; verified session must remain usable.
+    await discardPendingRegistration({ email: session.user.email, baseUrl }).catch(() => {});
+    return { ok: true, session };
+  } catch { return failure('Could not securely save your session. Please sign in again.'); }
+}
+export function verifyLoginOtp({ challenge, code, password }) {
+  return serialized(async () => {
+    if (!challenge || Date.now() >= challenge.expiresAt) return failure('Challenge expired. Start sign-in again.');
+    if (!/^\d{6}$/.test(code)) return failure('Enter the 6-digit code.');
+    const result = await request(challenge.baseUrl, '/login/verify', {
+      challenge_token: challenge.challengeToken, code, password,
+      ...(challenge.registrationToken ? { registration_token: challenge.registrationToken } : {}),
+    });
+    return acceptSession(result, challenge.baseUrl);
+  });
 }
 
-export async function syncClerkSessionWithBackend({
-  accessToken,
-  fullName,
-  email,
-  avatarUrl,
-  oauthProvider,
-  username,
-  baseUrl = DEFAULT_API_BASE_URL,
-}) {
-  if (!accessToken) {
-    return { ok: false, error: 'Missing Clerk session token.' };
+export async function signInWithGoogle({ baseUrl }) {
+  if (oauthBusy) return failure('Google sign-in is already running.');
+  if (Platform.OS === 'web' || Constants.executionEnvironment === 'storeClient' || Constants.appOwnership === 'expo') {
+    return failure('Google sign-in needs the installed NutriGoa development build, not Expo Go or web.');
   }
-  const cleanBase = (baseUrl || DEFAULT_API_BASE_URL).trim().replace(/\/+$/, '');
+  oauthBusy = true;
   try {
-    const { res, data } = await fetchAuthJson(`${cleanBase}/api/auth/clerk/sync`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-        Authorization: `Bearer ${accessToken}`,
-      },
-      body: JSON.stringify({
-        full_name: fullName || null,
-        email: email || null,
-        avatar_url: avatarUrl || null,
-        oauth_provider: oauthProvider || null,
-        username: username || null,
-      }),
-    });
-    if (!res.ok) {
-      return {
-        ok: false,
-        error: extractErrorMessage(data, `Clerk sync failed (HTTP ${res.status}).`),
-      };
+    const start = await request(baseUrl, '/google/start');
+    if (!start.ok) return start;
+    const { authorization_url: authorizationUrl, transaction_token: transactionToken } = start.data || {};
+    if (!authorizationUrl || !/^https:\/\//i.test(authorizationUrl) || !transactionToken) {
+      return failure('Invalid Google authorization response.');
     }
-    return { ok: true, user: data };
-  } catch {
-    return { ok: false, error: 'Could not reach backend to sync Clerk profile.' };
-  }
+    const browser = await WebBrowser.openAuthSessionAsync(authorizationUrl, REDIRECT);
+    if (browser.type !== 'success') return failure('Google sign-in was cancelled.');
+    if (browser.url.split('?')[0] !== REDIRECT || browser.url.includes('#')) {
+      return failure('Unexpected Google callback.');
+    }
+    const params = Linking.parse(browser.url).queryParams || {};
+    if (typeof params.code !== 'string' || !params.code || params.error) {
+      return failure('Google did not return an authorization code.');
+    }
+    return await serialized(async () => acceptSession(await request(baseUrl, '/google/exchange', {
+      transaction_token: transactionToken, code: params.code,
+    }), baseUrl));
+  } catch { return failure('Google sign-in could not be completed. Please try again.'); }
+  finally { oauthBusy = false; }
 }
+
+async function refreshUnlocked(session) {
+  const result = await request(session.baseUrl, '/refresh', { refresh_token: session.refreshToken });
+  if (!result.ok) {
+    if ([401, 403].includes(result.status)) await clearUnlocked();
+    return result;
+  }
+  try {
+    const renewed = createSession(result.data, session.baseUrl);
+    if (renewed.user.user_id !== session.user.user_id) {
+      await clearUnlocked();
+      return failure('Session identity changed. Sign in again.', 401);
+    }
+    await saveUnlocked(renewed);
+    return { ok: true, session: renewed };
+  } catch { return failure('Could not save renewed session. Please sign in again.'); }
+}
+async function validUnlocked(baseUrl, force = false) {
+  const session = await loadUnlocked();
+  if (!session) return failure('Authentication required.', 401);
+  if (baseUrl && normalizeBaseUrl(baseUrl) !== session.baseUrl) {
+    return failure('Backend changed. Sign in again.', 401);
+  }
+  return force || Date.now() >= session.expiresAt - 60000
+    ? refreshUnlocked(session) : { ok: true, session };
+}
+export function refreshAuthSession({ session, baseUrl } = {}) {
+  return serialized(async () => {
+    try {
+      const current = await loadUnlocked();
+      if (session && current && current.user.user_id !== session.user.user_id) return failure('Session changed.', 401);
+      if (session && current && current.refreshToken !== session.refreshToken && Date.now() < current.expiresAt - 60000 &&
+          normalizeBaseUrl(baseUrl || session.baseUrl) === current.baseUrl) return { ok: true, session: current };
+      return await validUnlocked(baseUrl || session?.baseUrl, true);
+    } catch { return failure('Could not refresh your session.'); }
+  });
+}
+export function getValidSession({ baseUrl } = {}) {
+  return serialized(async () => {
+    try { return await validUnlocked(baseUrl); }
+    catch { return failure('Could not read your session.'); }
+  });
+}
+export function getCurrentUser({ baseUrl } = {}) {
+  return serialized(async () => {
+    try {
+      let result = await validUnlocked(baseUrl);
+      if (!result.ok) return result;
+      let session = result.session;
+      let profile = await request(session.baseUrl, '/me', undefined, session.accessToken, 'GET');
+      if (profile.status === 401) {
+        result = await refreshUnlocked(session);
+        if (!result.ok) return result;
+        session = result.session;
+        profile = await request(session.baseUrl, '/me', undefined, session.accessToken, 'GET');
+      }
+      if (!profile.ok) {
+        if ([401, 403].includes(profile.status)) await clearUnlocked();
+        return profile;
+      }
+      if (profile.data?.user_id !== session.user.user_id || profile.data?.auth_provider !== 'supabase') {
+        await clearUnlocked();
+        return failure('Invalid user profile.', 401);
+      }
+      session = { ...session, user: profile.data };
+      await saveUnlocked(session);
+      return { ok: true, session, user: session.user };
+    } catch { return failure('Unable to validate your session.'); }
+  });
+}
+export function signOutUser() {
+  return serialized(async () => {
+    try {
+      let session = await loadUnlocked();
+      let result = { ok: true };
+      if (session) {
+        // Try the current token first; refresh once if expired/rejected.
+        result = await request(session.baseUrl, '/logout', undefined, session.accessToken);
+        if (result.status === 401) {
+          const refreshed = await refreshUnlocked(session);
+          if (refreshed.ok) {
+            session = refreshed.session;
+            result = await request(session.baseUrl, '/logout', undefined, session.accessToken);
+          } else result = refreshed;
+        }
+      }
+      await clearUnlocked();
+      return { ok: true, warning: result.ok || [401, 403].includes(result.status) ? null :
+        'Signed out on this device, but the server could not confirm logout.' };
+    } catch { return failure('Unable to clear your saved session. Please try signing out again.'); }
+  });
+}
+
+// Fail closed if another unchanged screen still imports an old auth function.
+const retired = async () => failure('This authentication method is no longer supported.');
+export const requestEmailOtp = retired;
+export const verifyEmailOtp = retired;
+export const signInWithDemoOAuth = retired;
+export const syncClerkSessionWithBackend = retired;
