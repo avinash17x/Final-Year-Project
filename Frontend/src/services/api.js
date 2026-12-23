@@ -3,7 +3,7 @@ import { INITIAL_FOODS, findFoodById } from '../data/foods';
 
 const SETTINGS_KEY = '@nutrigoa/api_settings';
 
-export const DEFAULT_API_BASE_URL = 'http://192.168.1.100:8000';
+export const DEFAULT_API_BASE_URL = 'http://192.168.31.47:8000';
 export const REQUEST_TIMEOUT_MS = 12000;
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024; // 10 MB client sanity guard
 export const CONFIDENCE_THRESHOLD = 0.65;

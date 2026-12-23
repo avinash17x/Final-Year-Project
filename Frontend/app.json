@@ -26,7 +26,8 @@
       },
       "permissions": [
         "android.permission.CAMERA",
-        "android.permission.READ_MEDIA_IMAGES"
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.RECORD_AUDIO"
       ]
     },
     "plugins": [
@@ -36,7 +37,14 @@
           "photosPermission": "NutriGoa accesses your photos so you can choose a food image to analyze.",
           "cameraPermission": "NutriGoa uses your camera so you can photograph a dish to analyze."
         }
-      ]
-    ]
+      ],
+      "expo-secure-store",
+      "expo-web-browser"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "25155b63-932d-4d31-bfaf-fd23ad3f55d7"
+      }
+    }
   }
 }

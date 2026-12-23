@@ -1,13 +1,45 @@
-node_modules/
+# Environment variables
 .env
 .env.*
 !.env.example
+
+# Node.js
+node_modules/
+
+# Python
 venv/
 .venv/
 __pycache__/
 *.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Expo and build outputs
+.expo/
 dist/
 build/
-.expo/
+*.apk
+*.aab
+
+# Credentials and private keys
+*.jks
+*.keystore
+*.pem
+*.p12
+*.key
+credentials.json
+google-services.json
+GoogleService-Info.plist
+
+# Backup files
+*.bak
+
+# Test coverage
+.coverage
+htmlcov/
+coverage/
+
+# Operating system
 .DS_Store
 Thumbs.db
