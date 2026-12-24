@@ -1,12 +1,11 @@
+import { ScrollSurface, ScrollInput } from '../components/ScrollSurface';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Modal,
   Platform,
-  ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import {
@@ -188,7 +187,7 @@ export function AuthModal({ visible, initialMode = 'signin', apiBaseUrl, onClose
             <X size={18} color={theme.heading} />
           </MinimalPressable>
         </View>
-        <ScrollView contentContainerStyle={[styles.scrollContent, { paddingBottom: Math.max(insets.bottom, 24) + 16 }]}
+        <ScrollSurface keyboardAware contentContainerStyle={[styles.scrollContent, { paddingBottom: Math.max(insets.bottom, 24) + 16 }]}
           keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           <FadeView triggerKey={`${mode}-${!!challenge}`}>
             <View style={styles.brandIntro}>
@@ -234,7 +233,7 @@ export function AuthModal({ visible, initialMode = 'signin', apiBaseUrl, onClose
                   <Text style={labelStyle}>6-DIGIT OTP CODE</Text>
                   <View style={inputBox}>
                     <KeyRound size={17} color={theme.textMuted} />
-                    <TextInput value={code} editable={!busy && expiresIn > 0} onChangeText={value => setCode(value.replace(/[^0-9]/g, '').slice(0, 6))}
+                    <ScrollInput value={code} editable={!busy && expiresIn > 0} onChangeText={value => setCode(value.replace(/[^0-9]/g, '').slice(0, 6))}
                       placeholder="••••••" placeholderTextColor={theme.textMuted} keyboardType="number-pad" maxLength={6}
                       textContentType="oneTimeCode" accessibilityLabel="Verification code" style={[styles.otpInput, { color: theme.headingStrong }]} />
                   </View>
@@ -256,7 +255,7 @@ export function AuthModal({ visible, initialMode = 'signin', apiBaseUrl, onClose
                   <Text style={labelStyle}>FULL NAME</Text>
                   <View style={inputBox}>
                     <User size={17} color={theme.textMuted} />
-                    <TextInput value={fullName} onChangeText={setFullName} editable={!busy} maxLength={100} placeholder="Asha Naik"
+                    <ScrollInput value={fullName} onChangeText={setFullName} editable={!busy} maxLength={100} placeholder="Asha Naik"
                       placeholderTextColor={theme.textMuted} autoCapitalize="words" style={inputStyle} accessibilityLabel="Full name" />
                   </View>
                 </View>}
@@ -264,7 +263,7 @@ export function AuthModal({ visible, initialMode = 'signin', apiBaseUrl, onClose
                   <Text style={labelStyle}>EMAIL ADDRESS</Text>
                   <View style={inputBox}>
                     <Mail size={17} color={theme.textMuted} />
-                    <TextInput value={email} onChangeText={value => { setEmail(value); setAllowExistingLogin(false); }} editable={!busy} maxLength={255}
+                    <ScrollInput value={email} onChangeText={value => { setEmail(value); setAllowExistingLogin(false); }} editable={!busy} maxLength={255}
                       placeholder="you@example.com" placeholderTextColor={theme.textMuted} keyboardType="email-address" autoCapitalize="none" autoCorrect={false}
                       style={inputStyle} accessibilityLabel="Email address" />
                   </View>
@@ -273,7 +272,7 @@ export function AuthModal({ visible, initialMode = 'signin', apiBaseUrl, onClose
                   <Text style={labelStyle}>PASSWORD{isSignUp ? ' (MIN 8 CHARACTERS)' : ''}</Text>
                   <View style={inputBox}>
                     <Lock size={17} color={theme.textMuted} />
-                    <TextInput value={password} onChangeText={setPassword} editable={!busy} maxLength={128} placeholder="••••••••"
+                    <ScrollInput value={password} onChangeText={setPassword} editable={!busy} maxLength={128} placeholder="••••••••"
                       placeholderTextColor={theme.textMuted} secureTextEntry={!showPassword} autoCapitalize="none" autoCorrect={false}
                       textContentType={isSignUp ? 'newPassword' : 'password'} style={inputStyle} accessibilityLabel="Password" />
                     <MinimalPressable onPress={() => setShowPassword(prev => !prev)} disabled={!!busy} hitSlop={8}
@@ -303,7 +302,7 @@ export function AuthModal({ visible, initialMode = 'signin', apiBaseUrl, onClose
               <Text style={[styles.guestText, { color: theme.textSecondary }]}>Continue without signing in</Text>
             </MinimalPressable>
           </FadeView>
-        </ScrollView>
+        </ScrollSurface>
       </KeyboardAvoidingView>
     </Modal>
   );

@@ -30,11 +30,7 @@ export function BottomTabBar({ activeTab, onSelectTab }) {
     >
       {TABS.map(({ key, label, Icon }) => {
         const active = activeTab === key;
-        const iconColor = active
-          ? theme.isDark
-            ? theme.softSage
-            : theme.primary
-          : theme.textMuted;
+        const iconColor = active ? theme.onPrimary : theme.textMuted;
         const labelColor = active
           ? theme.isDark
             ? theme.softSage
@@ -53,7 +49,7 @@ export function BottomTabBar({ activeTab, onSelectTab }) {
               style={[
                 styles.pill,
                 active && {
-                  backgroundColor: theme.surfaceSecondary,
+                  backgroundColor: theme.primary,
                 },
               ]}
             >

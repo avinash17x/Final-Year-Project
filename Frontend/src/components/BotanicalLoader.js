@@ -86,23 +86,20 @@ export function BotanicalLoader({
 
   const isOverlay = tone === 'overlay';
   const trackColor = isOverlay
-    ? 'rgba(221, 233, 223, 0.28)'
-    : theme.isDark
-      ? '#26382E'
-      : '#DDE9DF';
+    ? 'rgba(255,255,255,0.28)'
+    : theme.barTrack;
+
   const primaryArc = isOverlay
-    ? '#FAF7F0'
-    : theme.isDark
-      ? '#5AA07E'
-      : '#245C45';
-  const coralArc = '#D98268';
-  const coreBg = isOverlay
-    ? '#245C45'
-    : theme.isDark
-      ? '#203128'
-      : '#245C45';
-  const leafColor = '#DDE9DF';
-  const textColor = isOverlay ? '#FAF7F0' : theme.textSecondary;
+    ? '#FFFFFF'
+    : theme.logo;
+
+  const coralArc = theme.accent;
+  const coreBg = theme.logo;
+  const leafColor = theme.leaf;
+
+  const textColor = isOverlay
+    ? '#FFFFFF'
+    : theme.textSecondary;
 
   return (
     <View
