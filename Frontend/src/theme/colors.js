@@ -1,9 +1,10 @@
-// NutriGoa | Sage, Graphite and Coral
+// NutriGoa | Sage and Graphite
+
 export const PALETTE = {
   deepLeafyGreen: '#116344',
   softSage: '#CFE4D7',
   warmCream: '#FFFFFF',
-  mutedCoral: '#D98268',
+  mint: '#7DD3A4',
   charcoal: '#182D24',
 };
 
@@ -25,12 +26,12 @@ export const LIGHT_THEME = {
   heading: '#123D30',
   headingStrong: '#182D24',
   text: '#182D24',
-  textSecondary: '#39594D',
+  textSecondary: '#3C564A',
   textMuted: '#50675B',
 
-  accent: '#D98268',
-  accentSoft: '#FBE7DF',
-  accentText: '#903C27',
+  accent: '#238459',
+  accentSoft: '#D3EADD',
+  accentText: '#115538',
 
   border: '#D3E2D9',
   borderStrong: '#8EBCA3',
@@ -47,7 +48,7 @@ export const LIGHT_THEME = {
 
   barTrack: '#D9E8DE',
   proteinBar: '#126446',
-  carbsBar: '#D98268',
+  carbsBar: '#48976A',
   fatBar: '#7BAB89',
   fibreBar: '#347056',
 
@@ -57,8 +58,10 @@ export const LIGHT_THEME = {
   heroText: '#0F392A',
   heroBody: '#284E3D',
   chip: '#E5F6EC',
+
   scanButton: '#116344',
   scanLabel: '#FFFFFF',
+
   logo: '#126446',
   leaf: '#DCF3E5',
   softSage: '#DCF3E5',
@@ -87,9 +90,9 @@ export const DARK_THEME = {
   textSecondary: '#C0C9C5',
   textMuted: '#A7B4AF',
 
-  accent: '#D98268',
-  accentSoft: '#3E2925',
-  accentText: '#FFA98F',
+  accent: '#7DD3A4',
+  accentSoft: '#263C32',
+  accentText: '#9DE1BD',
 
   border: '#343B3A',
   borderStrong: '#50685D',
@@ -106,7 +109,7 @@ export const DARK_THEME = {
 
   barTrack: '#38413D',
   proteinBar: '#8AE6B0',
-  carbsBar: '#D98268',
+  carbsBar: '#65BC9A',
   fatBar: '#A6C4A6',
   fibreBar: '#62A282',
 
@@ -116,8 +119,10 @@ export const DARK_THEME = {
   heroText: '#F1FCF6',
   heroBody: '#C6D9D0',
   chip: '#324C40',
+
   scanButton: '#91DFB6',
   scanLabel: '#112F23',
+
   logo: '#96E1B8',
   leaf: '#173329',
   softSage: '#96E1B8',
