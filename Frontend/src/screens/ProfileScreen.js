@@ -23,7 +23,6 @@ import { AccountAvatar } from '../components/AccountAvatar';
 import { ModeBadge } from '../components/BrandMark';
 import { FadeView, MinimalPressable } from '../components/Motion';
 import { checkBackendHealth } from '../services/api';
-import { PALETTE } from '../theme/colors';
 import { useTheme } from '../theme/ThemeContext';
 import { FONT_SANS, FONT_SERIF, RADII } from '../theme/typography';
 
@@ -300,11 +299,11 @@ export function ProfileScreen({
           {/* Brand Palette Swatches */}
           <View style={styles.swatchRow}>
             {[
-              PALETTE.deepLeafyGreen,
-              PALETTE.softSage,
-              PALETTE.warmCream,
-              PALETTE.mutedCoral,
-              PALETTE.charcoal,
+              theme.primary,
+              theme.surfaceSecondary,
+              theme.surface,
+              theme.accent,
+              theme.headingStrong,
             ].map((hex) => (
               <View
                 key={hex}

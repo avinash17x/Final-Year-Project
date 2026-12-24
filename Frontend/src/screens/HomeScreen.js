@@ -231,7 +231,7 @@ export function HomeScreen({
                 {theme.isDark ? (
                   <Sun
                     size={18}
-                    color={theme.heading}
+                    color={theme.isDark ? theme.softSage : theme.heading}
                   />
                 ) : (
                   <Moon
@@ -349,16 +349,16 @@ export function HomeScreen({
             {/* Dynamic Supported Dish Count */}
             <View
               style={[
-                styles.coralPill,
+                styles.dishPill,
                 {
                   backgroundColor:
                     theme.chip,
                 },
               ]}
             >
-              <View style={styles.coralDot} />
+              <View style={[styles.dishDot, { backgroundColor: theme.accent }]} />
 
-              <Text style={[styles.coralPillText, { color: theme.heroText }]}>
+              <Text style={[styles.dishPillText, { color: theme.heroText }]}>
                 {catalogueLabel}
               </Text>
             </View>
@@ -497,7 +497,7 @@ export function HomeScreen({
           >
             <UtensilsCrossed
               size={18}
-              color={theme.heading}
+              color={theme.isDark ? theme.softSage : theme.heading}
             />
           </View>
 
@@ -524,7 +524,7 @@ export function HomeScreen({
 
           <ArrowRight
             size={18}
-            color={theme.heading}
+            color={theme.isDark ? theme.softSage : theme.heading}
           />
         </MinimalPressable>
 
@@ -904,7 +904,7 @@ const styles = StyleSheet.create({
       width: 0,
       height: 8,
     },
-    shadowOpacity: 0.1,
+    shadowOpacity: 0.05,
     shadowRadius: 14,
     elevation: 3,
   },
@@ -917,7 +917,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
 
-  coralPill: {
+  dishPill: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 10,
@@ -927,14 +927,13 @@ const styles = StyleSheet.create({
     gap: 6,
   },
 
-  coralDot: {
+  dishDot: {
     width: 6,
     height: 6,
     borderRadius: 3,
-    backgroundColor: '#D98268',
   },
 
-  coralPillText: {
+  dishPillText: {
     fontFamily: FONT_SANS,
     fontSize: 10,
     fontWeight: '700',

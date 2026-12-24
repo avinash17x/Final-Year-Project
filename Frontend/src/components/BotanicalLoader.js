@@ -12,7 +12,7 @@ const SIZE_MAP = {
 
 /**
  * Minimal botanical loading animation built with the NutriGoa palette:
- * - Smooth rotating dual-arc ring (Deep leafy green + Muted coral)
+ * - Smooth rotating dual-arc ring (Deep leafy green + Mint)
  * - Gentle breathing leaf center
  * - Respects reduced-motion accessibility & app preference
  */
@@ -93,7 +93,7 @@ export function BotanicalLoader({
     ? '#FFFFFF'
     : theme.logo;
 
-  const coralArc = theme.accent;
+  const accentArc = theme.accent;
   const coreBg = theme.logo;
   const leafColor = theme.leaf;
 
@@ -139,7 +139,7 @@ export function BotanicalLoader({
               cy="32"
               r="27"
               fill="none"
-              stroke={coralArc}
+              stroke={accentArc}
               strokeWidth="3.8"
               strokeLinecap="round"
               strokeDasharray="20 150"

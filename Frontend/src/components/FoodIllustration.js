@@ -18,7 +18,7 @@ export function FoodIllustration({ foodId, size = 64 }) {
           <>
             <Circle cx="36" cy="36" r="22" fill="#95D9A7" />
             <Circle cx="31" cy="31" r="4" fill="#134C32" />
-            <Circle cx="42" cy="33" r="3" fill="#D98268" />
+            <Circle cx="42" cy="33" r="3" fill="#78C894" />
             <Circle cx="36" cy="42" r="3.2" fill="#389664" />
             <Path
               d="M24 38c4-5 11-5 15 0"
@@ -35,7 +35,7 @@ export function FoodIllustration({ foodId, size = 64 }) {
             <Circle cx="36" cy="36" r="21" fill="#95D9A7" />
             <Circle cx="36" cy="36" r="14" fill="#D7F2E3" />
             <Circle cx="31" cy="34" r="2.6" fill="#134C32" />
-            <Circle cx="41" cy="39" r="2.6" fill="#D98268" />
+            <Circle cx="41" cy="39" r="2.6" fill="#78C894" />
             <Circle cx="39" cy="29" r="2.2" fill="#6F935D" />
           </>
         );
@@ -44,7 +44,7 @@ export function FoodIllustration({ foodId, size = 64 }) {
           <>
             <Circle cx="30" cy="39" r="11" fill="#FFFFFF" stroke="#D7F2E3" strokeWidth="1.5" />
             <Circle cx="43" cy="34" r="10.5" fill="#FFFFFF" stroke="#D7F2E3" strokeWidth="1.5" />
-            <Circle cx="44" cy="46" r="6" fill="#D98268" />
+            <Circle cx="44" cy="46" r="6" fill="#78C894" />
           </>
         );
       case 'FOOD004': // Dosa
@@ -57,8 +57,8 @@ export function FoodIllustration({ foodId, size = 64 }) {
               strokeWidth="1.5"
               strokeLinejoin="round"
             />
-            <Circle cx="26" cy="28" r="5" fill="#DDE9DF" />
-            <Circle cx="51" cy="45" r="5" fill="#D98268" />
+            <Circle cx="26" cy="28" r="5" fill="#CDF4D0" />
+            <Circle cx="51" cy="45" r="5" fill="#78C894" />
           </>
         );
       case 'FOOD005': // Rice
@@ -84,8 +84,8 @@ export function FoodIllustration({ foodId, size = 64 }) {
       case 'FOOD007': // Goan Fish Curry
         return (
           <>
-            <Circle cx="36" cy="36" r="22" fill="#D98268" />
-            <Circle cx="36" cy="36" r="18" fill="#B7553C" />
+            <Circle cx="36" cy="36" r="22" fill="#78C894" />
+            <Circle cx="36" cy="36" r="18" fill="#14633C" />
             <Ellipse cx="35" cy="36" rx="9" ry="6" fill="#FFFFFF" />
             <Circle cx="27" cy="28" r="2.4" fill="#134C32" />
             <Circle cx="44" cy="43" r="2.4" fill="#134C32" />
@@ -109,7 +109,7 @@ export function FoodIllustration({ foodId, size = 64 }) {
       default:
         return (
           <>
-            <Circle cx="36" cy="36" r="19" fill="#DDE9DF" />
+            <Circle cx="36" cy="36" r="19" fill="#CDF4D0" />
             <Rect x="28" y="34" width="16" height="4" rx="2" fill="#134C32" />
           </>
         );
