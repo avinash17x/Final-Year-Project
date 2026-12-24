@@ -1,11 +1,10 @@
+import { ScrollSurface, ScrollSection, ScrollInput } from '../components/ScrollSurface';
 import React, { useState } from 'react';
 import {
   ActivityIndicator,
-  ScrollView,
   StyleSheet,
   Switch,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import {
@@ -86,7 +85,7 @@ export function ProfileScreen({
   };
 
   return (
-    <ScrollView
+    <ScrollSurface keyboardAware automaticallyAdjustKeyboardInsets
       style={[styles.container, { backgroundColor: theme.background }]}
       contentContainerStyle={[
         styles.content,
@@ -95,7 +94,7 @@ export function ProfileScreen({
       showsVerticalScrollIndicator={false}
     >
       <FadeView triggerKey="profile">
-        <View style={styles.header}>
+        <ScrollSection hero style={styles.header}>
           <View style={styles.headerTopRow}>
             <ModeBadge isDemo={isDemoMode} />
             <AccountAvatar user={currentUser} size={38} />
@@ -106,10 +105,10 @@ export function ProfileScreen({
           <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
             Manage your account, appearance, motion, and backend connectivity.
           </Text>
-        </View>
+        </ScrollSection>
 
         {/* Account Card */}
-        <View
+        <ScrollSection
           style={[
             styles.card,
             {
@@ -217,10 +216,10 @@ export function ProfileScreen({
               </View>
             </>
           )}
-        </View>
+        </ScrollSection>
 
         {/* Appearance Card */}
-        <View
+        <ScrollSection
           style={[
             styles.card,
             {
@@ -237,7 +236,7 @@ export function ProfileScreen({
             Theme Mode
           </Text>
           <Text style={[styles.cardDesc, { color: theme.textSecondary }]}>
-            Switch seamlessly between Warm Cream light mode, deep botanical dark mode, or your device default.
+            Switch seamlessly between Sage light mode, Graphite dark mode, or your device default.
           </Text>
 
           <View style={styles.themeRow}>
@@ -316,10 +315,10 @@ export function ProfileScreen({
               />
             ))}
           </View>
-        </View>
+        </ScrollSection>
 
         {/* Backend Integration Card */}
-        <View
+        <ScrollSection
           style={[
             styles.card,
             {
@@ -361,7 +360,7 @@ export function ProfileScreen({
           <Text style={[styles.inputLabel, { color: theme.textMuted }]}>
             FASTAPI BASE URL (LAN IP FOR DEVICE TESTING)
           </Text>
-          <TextInput
+          <ScrollInput
             value={draftUrl}
             onChangeText={setDraftUrl}
             onBlur={handleApplyUrl}
@@ -427,10 +426,10 @@ export function ProfileScreen({
               </Text>
             </View>
           ) : null}
-        </View>
+        </ScrollSection>
 
         {/* Purpose, Per-100g & Privacy */}
-        <View
+        <ScrollSection
           style={[
             styles.card,
             {
@@ -461,9 +460,9 @@ export function ProfileScreen({
           <Text style={[styles.cardDesc, { color: theme.textSecondary }]}>
             Scan history and permanent photo storage remain disabled in this version. NutriGoa is an informational food guide covering 8 initial dishes, not medical or dietary advice.
           </Text>
-        </View>
+        </ScrollSection>
       </FadeView>
-    </ScrollView>
+    </ScrollSurface>
   );
 }
 

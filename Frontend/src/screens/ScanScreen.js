@@ -1,4 +1,5 @@
-import React, { useRef, useState } from 'react';
+import { ScrollSurface, ScrollSection } from '../components/ScrollSurface';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Image,
   Linking,
@@ -49,40 +50,86 @@ export function ScanScreen({
   const [demoFoodId, setDemoFoodId] = useState('FOOD001');
 
   const abortRef = useRef(null);
+  const mountedRef = useRef(true);
+
+  // Cancel active analysis when leaving the screen.
+  useEffect(() => {
+    mountedRef.current = true;
+
+    return () => {
+      mountedRef.current = false;
+
+      const controller = abortRef.current;
+      abortRef.current = null;
+
+      controller?.abort();
+    };
+  }, []);
 
   const cancelPendingRequest = () => {
-    if (abortRef.current) {
-      abortRef.current.abort();
-      abortRef.current = null;
+    const controller = abortRef.current;
+
+    // Invalidate the request before cancelling it.
+    abortRef.current = null;
+
+    controller?.abort();
+
+    if (mountedRef.current) {
+      setIsAnalyzing(false);
     }
-    setIsAnalyzing(false);
   };
 
   const handleAssetPicked = (result) => {
-    if (!result || result.canceled) {
+    if (
+      !mountedRef.current ||
+      !result ||
+      result.canceled
+    ) {
       return;
     }
+
     const asset = result.assets?.[0];
     const check = validateSelectedImage(asset);
+
+    cancelPendingRequest();
+
     if (!check.valid) {
-      setErrorState({ type: 'invalid', message: check.message });
+      setSelectedAsset(null);
+
+      setErrorState({
+        type: 'invalid',
+        message: check.message,
+      });
+
       return;
     }
-    cancelPendingRequest();
+
     setErrorState(null);
     setSelectedAsset(asset);
   };
 
   const handleTakePhoto = async () => {
+    if (!mountedRef.current || abortRef.current) {
+      return;
+    }
+
     setErrorState(null);
+
     try {
-      const perm = await ImagePicker.requestCameraPermissionsAsync();
+      const perm =
+        await ImagePicker.requestCameraPermissionsAsync();
+
+      if (!mountedRef.current) {
+        return;
+      }
+
       if (!perm.granted) {
         setErrorState({
           type: 'permission',
           message:
             'Camera permission was denied. Allow camera access in device settings or choose a photo from your library.',
         });
+
         return;
       }
 
@@ -92,39 +139,72 @@ export function ScanScreen({
         aspect: [4, 3],
         quality: 0.85,
       });
+
+      if (!mountedRef.current) {
+        return;
+      }
+
       handleAssetPicked(result);
     } catch {
+      if (!mountedRef.current) {
+        return;
+      }
+
       setErrorState({
         type: 'picker',
-        message: 'Camera could not be opened on this device. Try selecting from your photo library.',
+        message:
+          'Camera could not be opened on this device. Try selecting from your photo library.',
       });
     }
   };
 
   const handlePickFromGallery = async () => {
+    if (!mountedRef.current || abortRef.current) {
+      return;
+    }
+
     setErrorState(null);
+
     try {
-      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      const perm =
+        await ImagePicker.requestMediaLibraryPermissionsAsync();
+
+      if (!mountedRef.current) {
+        return;
+      }
+
       if (!perm.granted) {
         setErrorState({
           type: 'permission',
           message:
             'Photo library permission was denied. Allow photo access in settings to choose an image.',
         });
+
         return;
       }
 
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        allowsEditing: true,
-        aspect: [4, 3],
-        quality: 0.85,
-      });
+      const result =
+        await ImagePicker.launchImageLibraryAsync({
+          mediaTypes: ['images'],
+          allowsEditing: true,
+          aspect: [4, 3],
+          quality: 0.85,
+        });
+
+      if (!mountedRef.current) {
+        return;
+      }
+
       handleAssetPicked(result);
     } catch {
+      if (!mountedRef.current) {
+        return;
+      }
+
       setErrorState({
         type: 'picker',
-        message: 'Could not open your photo library. Please try again.',
+        message:
+          'Could not open your photo library. Please try again.',
       });
     }
   };
@@ -135,47 +215,125 @@ export function ScanScreen({
     setErrorState(null);
   };
 
+
   const handleAnalyze = async () => {
-    if (!selectedAsset || isAnalyzing) {
+    if (
+      !mountedRef.current ||
+      !selectedAsset ||
+      isAnalyzing ||
+      abortRef.current
+    ) {
       return;
     }
-    setErrorState(null);
-    setIsAnalyzing(true);
+
+    const asset = selectedAsset;
+    const validation = validateSelectedImage(asset);
+
+    if (!validation.valid) {
+      setErrorState({
+        type: 'invalid',
+        message: validation.message,
+      });
+
+      return;
+    }
 
     const controller = new AbortController();
     abortRef.current = controller;
 
-    const outcome = await analyzeFoodImage(selectedAsset, {
-      useDemoMode: isDemoMode,
-      baseUrl: apiBaseUrl,
-      demoScenario,
-      demoFoodId,
-      signal: controller.signal,
-    });
+    setErrorState(null);
+    setIsAnalyzing(true);
 
-    if (controller.signal.aborted) {
-      return;
+    const isCurrentRequest = () =>
+      mountedRef.current &&
+      abortRef.current === controller &&
+      !controller.signal.aborted;
+
+    try {
+      const outcome = await analyzeFoodImage(asset, {
+        useDemoMode: isDemoMode,
+        baseUrl: apiBaseUrl,
+        demoScenario,
+        demoFoodId,
+        signal: controller.signal,
+      });
+
+      if (!isCurrentRequest()) {
+        return;
+      }
+
+      if (!outcome || typeof outcome.status !== 'string') {
+        setErrorState({
+          type: 'api',
+          message:
+            'Received an invalid analysis result. Please try again.',
+        });
+
+        return;
+      }
+
+      if (outcome.status === 'cancelled') {
+        return;
+      }
+
+      if (
+        outcome.status === 'invalid_image' ||
+        outcome.status === 'error'
+      ) {
+        setErrorState({
+          type: 'api',
+          message:
+            outcome.message ||
+            'Image analysis failed. Please try again.',
+        });
+
+        return;
+      }
+
+      const supportedStatuses = [
+        'recognized',
+        'low_confidence',
+        'missing_nutrition',
+        'unsupported',
+      ];
+
+      if (!supportedStatuses.includes(outcome.status)) {
+        setErrorState({
+          type: 'api',
+          message: 'Received an unexpected analysis result.',
+        });
+
+        return;
+      }
+
+      onAnalysisComplete({
+        ...outcome,
+        imageUri: asset.uri,
+      });
+    } catch {
+      if (!isCurrentRequest()) {
+        return;
+      }
+
+      setErrorState({
+        type: 'api',
+        message:
+          'An unexpected analysis error occurred. Please try again.',
+      });
+    } finally {
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+
+        if (mountedRef.current) {
+          setIsAnalyzing(false);
+        }
+      }
     }
-
-    abortRef.current = null;
-    setIsAnalyzing(false);
-
-    if (outcome.status === 'cancelled') {
-      return;
-    }
-    if (outcome.status === 'invalid_image' || outcome.status === 'error') {
-      setErrorState({ type: 'api', message: outcome.message });
-      return;
-    }
-
-    onAnalysisComplete({
-      ...outcome,
-      imageUri: selectedAsset.uri,
-    });
   };
 
+
   return (
-    <ScrollView
+    <ScrollSurface
       style={[styles.container, { backgroundColor: theme.background }]}
       contentContainerStyle={[
         styles.content,
@@ -184,7 +342,7 @@ export function ScanScreen({
       showsVerticalScrollIndicator={false}
     >
       <FadeView triggerKey="scan">
-        <View style={styles.header}>
+        <ScrollSection hero style={styles.header}>
           <View style={styles.headerTopRow}>
             <ModeBadge isDemo={isDemoMode} />
             <AccountAvatar
@@ -199,10 +357,10 @@ export function ScanScreen({
           <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
             Capture or choose a clear, top-down photo of a single dish to check per-100g nutrition.
           </Text>
-        </View>
+        </ScrollSection>
 
         {/* Image Preview / Empty Dropzone */}
-        <View
+        <ScrollSection
           style={[
             styles.previewCard,
             {
@@ -314,10 +472,10 @@ export function ScanScreen({
               </Text>
             </View>
           )}
-        </View>
+        </ScrollSection>
 
         {/* Camera & Gallery Picker Buttons */}
-        <View style={styles.sourceButtonsRow}>
+        <ScrollSection style={styles.sourceButtonsRow}>
           <MinimalPressable
             onPress={handleTakePhoto}
             disabled={isAnalyzing}
@@ -353,7 +511,7 @@ export function ScanScreen({
               Photo Library
             </Text>
           </MinimalPressable>
-        </View>
+        </ScrollSection>
 
         {/* Inline Error Feedback */}
         {errorState ? (
@@ -427,7 +585,7 @@ export function ScanScreen({
 
         {/* Transparent Demo Mode Controls */}
         {isDemoMode ? (
-          <View
+          <ScrollSection
             style={[
               styles.demoControls,
               {
@@ -512,10 +670,10 @@ export function ScanScreen({
                 })}
               </ScrollView>
             ) : null}
-          </View>
+          </ScrollSection>
         ) : null}
       </FadeView>
-    </ScrollView>
+    </ScrollSurface>
   );
 }
 

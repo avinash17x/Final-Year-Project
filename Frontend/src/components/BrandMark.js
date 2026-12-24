@@ -8,16 +8,17 @@ import { FONT_SANS, FONT_SERIF, RADII } from '../theme/typography';
  * NutriGoa leaf emblem matching the brand SVG mockup.
  */
 export function BrandMark({ size = 38 }) {
+  const { theme } = useTheme();
   return (
     <Svg width={size} height={size} viewBox="0 0 40 40">
-      <Circle cx="20" cy="20" r="19" fill="#245C45" />
+      <Circle cx="20" cy="20" r="19" fill={theme.logo} />
       <Path
         d="M11 23c10-15 20-11 19-11-1 10-7 18-19 11Z"
-        fill="#DDE9DF"
+        fill={theme.leaf}
       />
       <Path
         d="M13 22c5-4 10-6 14-8"
-        stroke="#245C45"
+        stroke={theme.logo}
         strokeWidth="1.6"
         strokeLinecap="round"
         fill="none"
