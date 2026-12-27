@@ -1,0 +1,32 @@
+# Python environment
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Datasets
+datasets/
+
+# Trained model weights
+models/
+*.keras
+*.h5
+*.pt
+*.onnx
+*.tflite
+
+# Training outputs
+runs/
+checkpoints/
+logs/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Generated dataset audit reports
+reports/

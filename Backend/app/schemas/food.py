@@ -1,5 +1,5 @@
-from typing import List, Optional
-from pydantic import BaseModel, ConfigDict, Field
+from typing import List, Literal, Optional
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 
 class HealthResponse(BaseModel):
@@ -46,7 +46,10 @@ class PredictionResult(BaseModel):
     """Contract returned by the ImageProcessing ML prediction service."""
 
     label: str
-    confidence: float = Field(ge=0.0, le=1.0)
+    confidence: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
+    # Optional for compatibility with earlier label/confidence-only providers.
+    decision: Optional[Literal["candidate", "low_confidence", "unsupported_food"]] = None
+    low_confidence: Optional[StrictBool] = None
 
 
 class RecognizeResponse(BaseModel):
@@ -58,4 +61,5 @@ class RecognizeResponse(BaseModel):
     preparation_description: Optional[str] = None
     confidence: float = Field(ge=0.0, le=1.0)
     low_confidence: bool = False
+    decision: Literal["candidate", "low_confidence"] = "candidate"
     nutrition: Optional[NutritionOut] = None
