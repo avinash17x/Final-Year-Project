@@ -19,7 +19,7 @@ def db_session():
         poolclass=StaticPool,
     )
     TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
-    Base.metadata.create_all(bind=engine)
+    Base.metadata.create_all(bind=engine, tables=[Food.__table__, Nutrition.__table__])
     session = TestingSessionLocal()
 
     # Seed active and inactive test fixtures (test-only values)
@@ -66,7 +66,7 @@ def db_session():
         yield session
     finally:
         session.close()
-        Base.metadata.drop_all(bind=engine)
+        Base.metadata.drop_all(bind=engine, tables=[Food.__table__, Nutrition.__table__])
 
 
 @pytest.fixture()

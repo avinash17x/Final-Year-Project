@@ -45,7 +45,12 @@ async def recognize_food(
         ) from exc
 
     normalized_label = prediction.label.strip().lower()
-    if normalized_label in {"", "unknown", "unsupported"}:
+    # Reject explicit unsupported results before touching the food catalogue.
+    # The other_food class is never an edible catalogue label.
+    if (
+        prediction.decision == "unsupported_food"
+        or normalized_label in {"", "unknown", "unsupported", "other_food", "unsupported_food", "non_food"}
+    ):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="This dish could not be matched to a supported NutriGoa food.",
@@ -58,7 +63,12 @@ async def recognize_food(
             detail=f"Predicted dish '{normalized_label}' is not in the active supported food catalogue.",
         )
 
-    is_low_confidence = prediction.confidence < settings.confidence_threshold
+    # Fail closed when either the provider or the backend flags uncertainty.
+    is_low_confidence = (
+        prediction.decision == "low_confidence"
+        or prediction.low_confidence is True
+        or prediction.confidence < settings.confidence_threshold
+    )
     # Never present uncertain nutrition figures as confirmed when below confidence threshold
     nutrition_out = (
         None
@@ -75,5 +85,6 @@ async def recognize_food(
         preparation_description=food.preparation_description,
         confidence=prediction.confidence,
         low_confidence=is_low_confidence,
+        decision="low_confidence" if is_low_confidence else "candidate",
         nutrition=nutrition_out,
     )

@@ -782,6 +782,33 @@ function handleRecognitionHttpError(
 // ========================================
 
 function processRecognitionResponse(payload) {
+  const modelLabel =
+    typeof payload?.model_label === 'string'
+      ? payload.model_label.trim().toLowerCase()
+      : typeof payload?.label === 'string'
+        ? payload.label.trim().toLowerCase()
+        : '';
+
+  // Reject unsupported predictions before handling food or nutrition.
+  if (
+    payload?.decision === 'unsupported_food' ||
+    ['other_food', 'unsupported_food', 'unsupported', 'unknown', 'non_food'].includes(modelLabel)
+  ) {
+    return createAnalysisOutcome('unsupported', {
+      message: 'This dish could not be matched to a supported NutriGoa food.',
+    });
+  }
+
+  // Preserve compatibility with older V1 responses.
+  if (
+    payload?.decision !== undefined &&
+    !['candidate', 'low_confidence'].includes(payload.decision)
+  ) {
+    return createAnalysisOutcome('error', {
+      message: 'Received an invalid recognition decision from the server.',
+    });
+  }
+
   if (
     !isValidFood(payload) ||
     !isValidConfidence(payload.confidence) ||
@@ -797,7 +824,7 @@ function processRecognitionResponse(payload) {
 
   // Backend confidence decision is authoritative.
   // Never fetch or display nutrition for uncertain scans.
-  if (payload.low_confidence) {
+  if (payload.low_confidence || payload.decision === 'low_confidence') {
     return createAnalysisOutcome('low_confidence', {
       food: normalizeLiveFood(payload, null),
       confidence: payload.confidence,
